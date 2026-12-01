@@ -1,0 +1,1 @@
+window.APP_CONFIG = { GAS_URL: 'https://script.google.com/macros/s/AKfycbw9fE3-7hI7XvxD2t1FLNJaSCrdEkeKVg1Db1GyvbkiZPm8DKfL5SKiOAlJtTq-61yZAQ/exec', NAMA_GRUP: 'PT. Sarana Group', VERSI: '1.0.0' };
