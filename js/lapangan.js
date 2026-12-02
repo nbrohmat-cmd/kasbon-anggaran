@@ -346,7 +346,7 @@
             K.$('#lap-err', el).textContent = '';
             const kirimPenj = {};
             R.akun.forEach(a => { if (penj[a.kodeAkun]) kirimPenj[a.kodeAkun] = String(penj[a.kodeAkun]).trim(); });
-            const ok = await K.mintaPin('Kirim laporan realisasi', 'Realisasi <b>' + K.rp(R.total) + '</b> dari dana ' + K.rp(k.cair) + ' (' + R.entri.length + ' nota). Catatan pengeluaran akan dikunci.', pin => K.api('laporan.kirim', { no, pin, penjelasan: kirimPenj }, { tulis: true }));
+            const ok = await K.mintaPin('Kirim laporan realisasi', 'Realisasi <b>' + K.rp(R.total) + '</b> dari dana ' + K.rp(k.cair) + ' (' + R.entri.length + ' nota). Catatan pengeluaran akan dikunci.', pin => K.api('laporan.kirim', { no, pin, penjelasan: kirimPenj }, { tulis: true, sesudah: K.sesudahUntuk(no) }));
             if (!ok) return;
             K.ls.del('lap:' + no);
             K.toast('Laporan ' + ok.noLaporan + ' terkirim ke Kabag.', 'ok');

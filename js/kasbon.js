@@ -226,14 +226,14 @@
           akun: st.akun.map(a => ({ kodeAkun: a.kodeAkun, keterangan: a.ketManual ? a.keterangan : K.ketOtomatis(a), rincian: a.rincian }))
         });
         const simpan = async () => {
-          const r = await K.api('kasbon.simpan', payload(), { tulis: true });
+          const r = await K.api('kasbon.simpan', payload(), { tulis: true, sesudah: K.sesudahUntuk(st.no || '') });
           selesai = true;
           st.no = r.no;
           K.ls.del('form:baru'); K.ls.del('form:' + r.no);
           return r;
         };
         K.$('#draf', el).addEventListener('click', e => K.sibuk(e.currentTarget, async () => {
-          try { const r = await simpan(); K.toast('Draf ' + r.no + ' tersimpan.', 'ok'); K.sinkron(true); K.ke(K.urlKasbon(r.no)); } catch (er) { K.galat(er); }
+          try { const r = await simpan(); K.toast('Draf ' + r.no + ' tersimpan.', 'ok'); K.ke(K.urlKasbon(r.no)); } catch (er) { K.galat(er); }
         }));
         K.$('#kirim', el).addEventListener('click', e => {
           if (!st.akun.length) return K.toast('Tambahkan minimal satu akun COA.', 'warn');
@@ -243,11 +243,10 @@
             try {
               const r = await simpan();
               const total = st.akun.reduce((s, a) => s + totalAkun(a), 0);
-              const ok = await K.mintaPin('Kirim & tanda tangani', 'Anda mengajukan <b>' + K.rp(total) + '</b>. Masukkan PIN untuk membubuhkan TTD QR "Dibuat".', pin => K.api('kasbon.kirim', { no: r.no, pin }, { tulis: true }));
-              if (!ok) { K.toast('Draf ' + r.no + ' tersimpan, belum dikirim.', 'warn'); K.sinkron(true); K.ke(K.urlKasbon(r.no)); return; }
+              const ok = await K.mintaPin('Kirim & tanda tangani', 'Anda mengajukan <b>' + K.rp(total) + '</b>. Masukkan PIN untuk membubuhkan TTD QR "Dibuat".', pin => K.api('kasbon.kirim', { no: r.no, pin }, { tulis: true, sesudah: K.sesudahUntuk(r.no) }));
+              if (!ok) { K.toast('Draf ' + r.no + ' tersimpan, belum dikirim.', 'warn'); K.ke(K.urlKasbon(r.no)); return; }
               K.toast('Pengajuan ' + r.no + ' terkirim ke Kabag.', 'ok');
-              delete K.s.detail[r.no];
-              K.sinkron(true); K.ke(K.urlKasbon(r.no));
+              K.ke(K.urlKasbon(r.no));
             } catch (er) { K.galat(er); }
           });
         });
@@ -339,13 +338,20 @@
   };
 
   /* ======================= DETAIL KASBON ======================= */
-  K.ambilDetail = async function (no, paksa) {
-    if (!paksa && K.s.detail[no] && Date.now() - K.s.detail[no]._t < 15000) return K.s.detail[no];
-    const d = await K.api('kasbon.detail', { no });
-    d._t = Date.now();
-    K.s.detail[no] = d;
-    K.idb.set('kv', 'det:' + K.s.email + ':' + no, d);
-    return d;
+  const detailJalan = {};
+  /** Detail masih segar: diambil < 15 dtk lalu dan versi datanya sama dengan ringkasan terbaru. */
+  K.detailSegar = d => !!d && Date.now() - d._t < 15000 && (!d._ver || !K.s.snap || !K.s.snap.ver || d._ver === K.s.snap.ver);
+  K.ambilDetail = function (no, paksa) {
+    if (!paksa && K.detailSegar(K.s.detail[no])) return Promise.resolve(K.s.detail[no]);
+    if (detailJalan[no]) return detailJalan[no]; // permintaan yang sama sedang berjalan: menumpang
+    detailJalan[no] = K.api('kasbon.detail', { no }, { lengkap: true }).then(j => {
+      const d = j.data;
+      d._t = Date.now(); d._ver = (j.meta && j.meta.ver) || '';
+      K.s.detail[no] = d;
+      K.idb.set('kv', 'det:' + K.s.email + ':' + no, d);
+      return d;
+    }).finally(() => { delete detailJalan[no]; });
+    return detailJalan[no];
   };
   K.prefetch = K.debounce(no => { if (!K.s.detail[no]) K.ambilDetail(no).catch(() => { }); }, 120);
 
@@ -365,6 +371,7 @@
       K.pasang({ judul: no, kembali: '#/kasbon', html: '<div class="page-h"><div><div class="crumb"><a href="#/kasbon">Kasbon</a>' + ic('chevron_right') + 'Detail</div><h1>Kasbon Anggaran: ' + esc(no) + '</h1>' + (k0 ? '<p>' + esc(k0.pek) + ' · ' + K.chip(k0.status) + '</p>' : '') + '</div></div><div class="grid g4"><div class="sk" style="height:110px"></div><div class="sk" style="height:110px"></div><div class="sk" style="height:110px"></div><div class="sk" style="height:110px"></div></div><div class="sk" style="height:240px"></div>' });
       K.idb.get('kv', 'det:' + K.s.email + ':' + no).then(d => { if (d && masih() && !K.s.detail[no]) tampil(d); });
     }
+    if (lokal && K.detailSegar(lokal)) return; // baru saja diambil (mis. ikut jawaban simpan): tidak perlu ke server
     K.ambilDetail(no, !!lokal).then(d => { if (masih() && K.hash(d) !== K.hash(lokal)) tampil(d); }).catch(e => { if (!lokal && masih()) K.pasang({ judul: no, kembali: '#/kasbon', html: '<div class="card">' + K.kosong('Tidak bisa memuat kasbon', e.message, '<a class="btn sm" style="margin-top:12px" href="#/kasbon">Kembali</a>') + '</div>' }); });
   }, { hidup: true, segar: true });
 
@@ -497,8 +504,8 @@
           const alasan = await mintaCatatan('Batalkan pencairan tahap ' + c.tahapKe, lama ? 'Alasan pembatalan (opsional)' : 'Alasan pembatalan. Tanda terima ' + (c.noTT || '') + ' akan ditandai DIBATALKAN saat QR-nya dipindai.', !lama);
           if (alasan === null) return;
           try {
-            const ok = lama ? await K.api('pencairan.batal', { id, alasan }, { tulis: true })
-              : await K.mintaPin('Batalkan pencairan', 'Batalkan tahap ' + c.tahapKe + ' sebesar <b>' + K.rp(c.nominal) + '</b>. Minta kembali lembar tanda terima yang sudah dicetak.', pin => K.api('pencairan.batal', { id, alasan, pin }, { tulis: true }));
+            const ok = lama ? await K.api('pencairan.batal', { id, alasan }, { tulis: true, sesudah: K.sesudahUntuk(no) })
+              : await K.mintaPin('Batalkan pencairan', 'Batalkan tahap ' + c.tahapKe + ' sebesar <b>' + K.rp(c.nominal) + '</b>. Minta kembali lembar tanda terima yang sudah dicetak.', pin => K.api('pencairan.batal', { id, alasan, pin }, { tulis: true, sesudah: K.sesudahUntuk(no) }));
             if (ok) { K.toast('Tahap pencairan dibatalkan.', 'ok'); muatUlang(no); }
           } catch (er) { K.galat(er); }
         });
@@ -507,6 +514,12 @@
   }
 
   function muatUlang(no) {
+    const d0 = K.s.detail[no];
+    if (d0 && d0._sesudah && Date.now() - d0._sesudah < 5000) { // detail & ringkasan terbaru sudah ikut jawaban simpan (_sesudah)
+      d0._sesudah = 0;
+      if (K.saatIni.rute && K.saatIni.rute.pola.join('/') === 'kasbon/:no' && K.saatIni.params.no === no) gambarDetail(d0);
+      return;
+    }
     delete K.s.detail[no]; K.sinkron(true);
     if (!(K.saatIni.rute && K.saatIni.rute.pola.join('/') === 'kasbon/:no' && K.saatIni.params.no === no)) return;
     const masih = K.penjaga();
@@ -526,7 +539,7 @@
     const k = d.kasbon, no = k.no;
     try {
       if (aksi === 'kirim') {
-        const ok = await K.mintaPin('Kirim & tanda tangani', 'Kirim pengajuan ' + K.rp(k.aju) + ' ke Kabag.', pin => K.api('kasbon.kirim', { no, pin }, { tulis: true }));
+        const ok = await K.mintaPin('Kirim & tanda tangani', 'Kirim pengajuan ' + K.rp(k.aju) + ' ke Kabag.', pin => K.api('kasbon.kirim', { no, pin }, { tulis: true, sesudah: K.sesudahUntuk(no) }));
         if (ok) { K.toast('Pengajuan terkirim.', 'ok'); muatUlang(no); }
       } else if (aksi === 'setuju' || aksi === 'revisi' || aksi === 'tolak') {
         if (!d.bisa.putuskan) return;
@@ -546,7 +559,7 @@
         const ket = kata + ' kasbon ' + esc(no) + (aksi === 'setuju' ? ' dengan nilai <b>' + K.rp(total) + '</b>' + (Object.keys(koreksi).length ? ' (dikoreksi)' : '') : '') + '.' +
           (cair ? '<br>Dana dicairkan <b>' + K.rp(cair.nominal) + '</b> (' + (cair.metode === 'TUNAI' ? 'tunai' : 'transfer') + ')' + (cair.nominal < total ? ', sisa ' + K.rp(total - cair.nominal) + ' dicairkan nanti' : '') + '.' : '');
         const ok = await K.mintaPin(cair ? 'Setujui & cairkan' : kata + ' & tanda tangani', ket,
-          pin => K.api('kasbon.putuskan', { no, keputusan: aksi === 'setuju' ? 'SETUJU' : aksi === 'revisi' ? 'REVISI' : 'TOLAK', catatan, pin, disetujui: koreksi, cair: cair || undefined }, { tulis: true }));
+          pin => K.api('kasbon.putuskan', { no, keputusan: aksi === 'setuju' ? 'SETUJU' : aksi === 'revisi' ? 'REVISI' : 'TOLAK', catatan, pin, disetujui: koreksi, cair: cair || undefined }, { tulis: true, sesudah: K.sesudahUntuk(no) }));
         if (ok) {
           K.toast(ok.cair ? 'Disetujui & dana dicairkan ' + K.rp(ok.cair.nominal) + '.' : aksi === 'setuju' ? 'Disetujui & ditandatangani. Status: ' + (K.STATUS[ok.status] || [ok.status])[0] : 'Keputusan tersimpan.', 'ok');
           muatUlang(no);
@@ -573,7 +586,7 @@
         let selisih = null;
         if (akhir && netto) { selisih = await K.formSelisih(d, netto); if (!selisih) return; }
         const ok = await K.mintaPin(akhir ? 'Setujui & selesaikan' : aksi === 'lap-setuju' ? 'Setujui laporan' : 'Kembalikan laporan', 'Laporan ' + esc(L.no) + ' · realisasi ' + K.rp(L.realisasi) + '.' + (akhir ? '<br>Kasbon <b>selesai</b>' + (netto ? '; tanda terima ' + (netto > 0 ? 'pengembalian sisa ' : 'kekurangan bayar ') + '<b>' + K.rp(Math.abs(netto)) + '</b> diterbitkan.' : ' tanpa selisih.') : ''),
-          pin => K.api('laporan.putuskan', { noLaporan: L.no, keputusan: aksi === 'lap-setuju' ? 'SETUJU' : 'REVISI', catatan, pin, nk, selisih: selisih || undefined }, { tulis: true }));
+          pin => K.api('laporan.putuskan', { noLaporan: L.no, keputusan: aksi === 'lap-setuju' ? 'SETUJU' : 'REVISI', catatan, pin, nk, selisih: selisih || undefined }, { tulis: true, sesudah: K.sesudahUntuk(no) }));
         if (ok) {
           K.toast(akhir ? 'Laporan disetujui. Kasbon selesai.' : 'Keputusan laporan tersimpan.', 'ok');
           muatUlang(no);
@@ -662,7 +675,7 @@
     if (sisa <= 0) return K.toast('Seluruh nilai disetujui sudah dicairkan.', 'warn');
     const isi = await K.formCair({ judul: tercatat ? 'Cairkan Tahap Berikutnya' : 'Cairkan Kasbon', sub: esc(k.no) + ' · ' + esc(k.nmPem || '') + ' · sisa ' + K.rp(sisa), sisa });
     if (!isi) return;
-    const ok = await K.mintaPin('Cairkan dana', 'Cairkan <b>' + K.rp(isi.nominal) + '</b> (' + (isi.metode === 'TUNAI' ? 'tunai' : 'transfer') + ') untuk ' + esc(k.no) + '.', pin => K.api('pencairan.catat', Object.assign({ no: k.no, pin }, isi), { tulis: true }));
+    const ok = await K.mintaPin('Cairkan dana', 'Cairkan <b>' + K.rp(isi.nominal) + '</b> (' + (isi.metode === 'TUNAI' ? 'tunai' : 'transfer') + ') untuk ' + esc(k.no) + '.', pin => K.api('pencairan.catat', Object.assign({ no: k.no, pin }, isi), { tulis: true, sesudah: K.sesudahUntuk(k.no) }));
     if (ok) {
       K.toast('Tahap ' + ok.tahapKe + ' dicairkan ' + K.rp(ok.nominal) + '.', 'ok');
       muatUlang(k.no);
@@ -673,7 +686,7 @@
   /** (Data lama v1.0) Tahap DICATAT yang belum diserahkan Kasir: dituntaskan dengan PIN, menerbitkan tanda terima. */
   K.serahkanDana = async function (d, idCair) {
     const c = d.pencairan.find(x => x.id === idCair);
-    const ok = await K.mintaPin('Tuntaskan pencairan', 'Tahap ' + c.tahapKe + ' sebesar <b>' + K.rp(c.nominal) + '</b> untuk ' + esc(d.kasbon.nmPem) + ' dicatat cair dan tanda terimanya diterbitkan.', pin => K.api('pencairan.serahkan', { id: idCair, pin }, { tulis: true }));
+    const ok = await K.mintaPin('Tuntaskan pencairan', 'Tahap ' + c.tahapKe + ' sebesar <b>' + K.rp(c.nominal) + '</b> untuk ' + esc(d.kasbon.nmPem) + ' dicatat cair dan tanda terimanya diterbitkan.', pin => K.api('pencairan.serahkan', { id: idCair, pin }, { tulis: true, sesudah: K.sesudahUntuk(d.kasbon.no) }));
     if (ok) { K.toast('Pencairan dituntaskan. Status: ' + (K.STATUS[ok.statusKasbon] || [''])[0], 'ok'); muatUlang(d.kasbon.no); K.tawarCetakTT(d.kasbon.no, ok.noTandaTerima, c.nominal, 'CAIR'); }
   };
 
@@ -682,7 +695,7 @@
     const L = d.laporan;
     const isi = await K.formSelisih(d, L.netto);
     if (!isi) return;
-    const ok = await K.mintaPin('Selesaikan selisih', (L.netto > 0 ? 'Pengembalian sisa ' : 'Pembayaran kekurangan ') + '<b>' + K.rp(Math.abs(L.netto)) + '</b>.', pin => K.api('laporan.selesaikan', Object.assign({ noLaporan: L.no, pin }, isi), { tulis: true }));
+    const ok = await K.mintaPin('Selesaikan selisih', (L.netto > 0 ? 'Pengembalian sisa ' : 'Pembayaran kekurangan ') + '<b>' + K.rp(Math.abs(L.netto)) + '</b>.', pin => K.api('laporan.selesaikan', Object.assign({ noLaporan: L.no, pin }, isi), { tulis: true, sesudah: K.sesudahUntuk(d.kasbon.no) }));
     if (ok) { K.toast('Kasbon selesai.', 'ok'); muatUlang(d.kasbon.no); K.tawarCetakTT(d.kasbon.no, ok.noTandaTerima, ok.nominal, ok.jenis === 'PENGEMBALIAN_SISA' ? 'SISA' : 'KURANG'); }
   };
 

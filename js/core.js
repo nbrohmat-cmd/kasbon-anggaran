@@ -7,7 +7,7 @@
   'use strict';
   const K = window.K = {};
   const CFG = K.CFG = window.APP_CONFIG || {};
-  K.VERSI = '1.1.0';
+  K.VERSI = '1.1.1';
 
   /* ---------- util ---------- */
   K.esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -117,6 +117,7 @@
     const tulis = !!opsi.tulis;
     payload = Object.assign({}, payload || {});
     if (tulis && !payload._reqId) payload._reqId = K.uid();
+    if (tulis && opsi.sesudah) payload._sesudah = opsi.sesudah; // data terbaru ikut dalam jawaban yang sama
     const body = JSON.stringify({ action: action, payload: payload, token: K.s.token });
     const maks = opsi.retry !== undefined ? opsi.retry : (tulis ? 2 : 2);
     const batas = opsi.timeout || (tulis ? 90000 : 25000);
@@ -132,6 +133,7 @@
         const j = await res.json();
         K.perf = { aksi: action, total: Math.round(performance.now() - t0), server: j.meta && j.meta.ms };
         if (j.meta && j.meta.token) { K.s.token = j.meta.token; K.ls.set('token', j.meta.token); }
+        if (j.ok && opsi.sesudah && j.sesudah) K.terapkanSesudah(opsi.sesudah, j.sesudah, j.meta && j.meta.ver);
         if (j.meta && j.meta.ver && K.s.snap && j.meta.ver !== K.s.snap.ver && action !== 'data.snapshot' && action !== 'batch') K.sinkronNanti();
         if (!j.ok) {
           const e = GalatApi(j.error.code, j.error.message);
@@ -139,7 +141,7 @@
           throw e;
         }
         K.setOnline(true);
-        return j.data;
+        return opsi.lengkap ? j : j.data;
       } catch (e) {
         clearTimeout(t);
         galat = e;
@@ -153,6 +155,22 @@
     throw galat;
   };
 
+  /** Daftar baca yang ikut dikirim bersama aksi tulis: detail kasbon (bila ada) + ringkasan data. */
+  K.sesudahUntuk = no => (no ? [['kasbon.detail', { no: no }]] : []).concat([['data.snapshot', { ver: (K.s.snap && K.s.snap.ver) || '' }]]);
+  /** Terapkan hasil _sesudah: detail disimpan dulu, lalu ringkasan (memicu gambar ulang halaman hidup). */
+  K.terapkanSesudah = function (minta, hasil, ver) {
+    let snap = null;
+    minta.forEach((m, i) => {
+      const r = hasil[i];
+      if (!r || !r.ok) return;
+      if (m[0] === 'kasbon.detail') {
+        const d = r.data; d._t = Date.now(); d._ver = ver || ''; d._sesudah = Date.now();
+        K.s.detail[m[1].no] = d;
+        K.idb.set('kv', 'det:' + K.s.email + ':' + m[1].no, d);
+      } else if (m[0] === 'data.snapshot') snap = r.data;
+    });
+    if (snap) K.terapkanData(null, snap);
+  };
   K.setOnline = v => { if (K.s.online !== v) { K.s.online = v; K.siarkan('online', v); } };
   window.addEventListener('online', () => { K.setOnline(true); K.kirimOutbox(); K.sinkron(); });
   window.addEventListener('offline', () => K.setOnline(false));
