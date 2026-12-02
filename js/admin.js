@@ -336,7 +336,7 @@
         '<div class="card"><div class="row nowrap" style="gap:16px"><span class="avatar" style="width:64px;height:64px;font-size:22px">' + esc(K.inisial(u.nama)) + '</span><div><h2 style="margin:0">' + esc(u.nama) + '</h2><div class="muted">' + esc(u.email) + '</div><div class="small">' + esc([u.jabatan, u.bagian].filter(Boolean).join(' · ')) + '</div></div></div>' +
         '<div class="lbl-h" style="margin-top:16px">' + ic('badge') + ' Peran</div><div class="row" style="gap:6px">' + (u.akses || []).map(a => '<span class="chip outline">' + esc(K.PERAN_NAMA[a.peran] + ' · ' + ptNama(a.perusahaan)) + '</span>').join('') + '</div></div>' +
         '<div class="card"><div class="card-h"><div><h3>' + ic('verified_user') + ' PIN tanda tangan QR</h3><p>6 digit untuk membubuhkan TTD QR saat mengirim atau menyetujui dokumen.</p></div>' + (u.punyaPin ? '<span class="chip c-selesai">Sudah diatur</span>' : '<span class="chip c-telat">Belum diatur</span>') + '</div>' +
-        '<form id="f-pin" class="grid g3" autocomplete="off"><div class="field"><label for="pin1">PIN baru</label><input id="pin1" type="password" inputmode="numeric" maxlength="6" pattern="\\d{6}" autocomplete="new-password"></div><div class="field"><label for="pin2">Ulangi PIN</label><input id="pin2" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password"></div><div class="field"><label for="pin-sandi">Kata sandi akun</label><input id="pin-sandi" type="password" autocomplete="current-password"></div><button class="btn" type="submit" style="grid-column:1/-1;justify-self:start">' + ic('pin') + (u.punyaPin ? 'Ganti PIN' : 'Atur PIN') + '</button></form></div>' +
+        '<div class="row"><button class="btn" type="button" id="btn-pin">' + ic('pin') + (u.punyaPin ? 'Ganti PIN' : 'Buat PIN') + '</button><span class="small muted">' + (u.punyaPin ? 'Butuh PIN lama, atau kata sandi bila lupa.' : 'Cukup ketik 6 angka dua kali.') + '</span></div></div>' +
         '<div class="card"><div class="card-h"><div><h3>' + ic('chat') + ' WhatsApp</h3><p>Nomor untuk notifikasi persetujuan dan pengingat laporan.</p></div></div><form id="f-wa" class="row"><input id="wa" class="inp" inputmode="tel" style="flex:1;min-width:180px" placeholder="08…" value="' + esc(u.noWa || '') + '"><button class="btn soft" type="submit">' + ic('save') + 'Simpan</button></form></div>' +
         '<div class="card"><div class="card-h"><div><h3>' + ic('key') + ' Ganti kata sandi</h3><p>Setelah mengganti kata sandi, PIN tanda tangan perlu diatur ulang.</p></div></div><form id="f-sandi" class="grid g2"><div class="field"><label for="s-lama">Kata sandi lama</label><input id="s-lama" type="password" autocomplete="current-password"></div><div class="field"><label for="s-baru">Kata sandi baru</label><input id="s-baru" type="password" minlength="8" autocomplete="new-password"><span class="hint">Minimal 8 karakter</span></div><button class="btn soft" type="submit" style="grid-column:1/-1;justify-self:start">' + ic('key') + 'Ganti Kata Sandi</button></form></div></div>' +
         '<div class="stack"><div class="card"><div class="card-h"><h3>' + ic('install_mobile') + ' Aplikasi</h3></div><p class="small muted" style="margin:0 0 12px">Versi ' + esc(K.VERSI) + ' · data terakhir disinkron ' + esc(K.s.sinkronTerakhir ? new Date(K.s.sinkronTerakhir).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '-') + '</p><div class="stack" style="gap:8px">' +
@@ -345,16 +345,7 @@
         '<div class="card"><button class="btn rose block lg" type="button" id="keluar">' + ic('logout') + 'Keluar</button></div></div></div>',
       init: el => {
         const perbaruiBoot = profil => { K.s.boot.pengguna = Object.assign({}, K.s.boot.pengguna, profil); K.idb.set('kv', 'boot:' + K.s.email, K.s.boot); };
-        K.$('#f-pin', el).addEventListener('submit', e => {
-          e.preventDefault();
-          const p1 = K.$('#pin1', el).value, p2 = K.$('#pin2', el).value, s = K.$('#pin-sandi', el).value;
-          if (!/^\d{6}$/.test(p1)) return K.toast('PIN harus 6 angka.', 'warn');
-          if (p1 !== p2) return K.toast('Ulangan PIN tidak sama.', 'warn');
-          if (!s) return K.toast('Isi kata sandi akun untuk konfirmasi.', 'warn');
-          K.sibuk(K.$('#f-pin button', el), async () => {
-            try { await K.api('auth.aturPin', { pin: p1, sandi: s }, { tulis: true }); perbaruiBoot({ punyaPin: true }); K.toast('PIN tanda tangan tersimpan.', 'ok'); K.tampilkan(); } catch (er) { K.galat(er); }
-          });
-        });
+        K.$('#btn-pin', el).addEventListener('click', async () => { if (await K.aturPinAlur()) K.tampilkan(); });
         K.$('#f-wa', el).addEventListener('submit', e => {
           e.preventDefault();
           K.sibuk(K.$('#f-wa button', el), async () => {
@@ -366,7 +357,7 @@
           const lama = K.$('#s-lama', el).value, baru = K.$('#s-baru', el).value;
           if (baru.length < 8) return K.toast('Kata sandi baru minimal 8 karakter.', 'warn');
           K.sibuk(K.$('#f-sandi button', el), async () => {
-            try { const r = await K.api('auth.gantiSandi', { sandiLama: lama, sandiBaru: baru }, { tulis: true }); K.simpanSesi(r.token, K.s.email); perbaruiBoot({ punyaPin: false }); K.toast('Kata sandi diganti. Atur ulang PIN tanda tangan Anda.', 'ok', 6000); K.tampilkan(); } catch (er) { K.galat(er); }
+            try { const r = await K.api('auth.gantiSandi', { sandiLama: lama, sandiBaru: baru }, { tulis: true }); K.simpanSesi(r.token, K.s.email); perbaruiBoot({ punyaPin: false }); K.toast('Kata sandi diganti.', 'ok'); K.tampilkan(); await K.aturPinAlur('Kata sandi sudah diganti. Buat PIN tanda tangan baru Anda.'); K.tampilkan(); } catch (er) { K.galat(er); }
           });
         });
         K.$('#segar', el).addEventListener('click', e => K.sibuk(e.currentTarget, async () => { await K.sinkron(true); await K.kirimOutbox(); K.toast('Data terbaru sudah dimuat.', 'ok'); }));

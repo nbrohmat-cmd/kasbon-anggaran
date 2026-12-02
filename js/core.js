@@ -7,7 +7,7 @@
   'use strict';
   const K = window.K = {};
   const CFG = K.CFG = window.APP_CONFIG || {};
-  K.VERSI = '1.0.1';
+  K.VERSI = '1.0.2';
 
   /* ---------- util ---------- */
   K.esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -310,37 +310,120 @@
   K.konfirmasi = (judul, pesan, teks, kelas) => K.modal({ judul, ikon: 'help', isi: '<p style="margin:0">' + pesan + '</p>', tombol: [{ teks: 'Batal', kelas: 'ghost', nilai: false }, { teks: teks || 'Ya, lanjutkan', kelas: kelas || '', nilai: true }] }).then(v => !!v);
 
   /** Minta PIN 6 digit. Mengembalikan PIN atau null. jalan(pin) dipanggil di dalam modal; galat PIN ditampilkan tanpa menutup. */
-  K.mintaPin = function (judul, keterangan, jalan) {
-    if (!K.saya().punyaPin) {
-      K.toast('Atur PIN tanda tangan dulu di menu Profil.', 'warn');
-      location.hash = '#/profil';
-      return Promise.resolve(null);
+  /** Pasang perilaku 6 kotak PIN: maju otomatis, hapus mundur, tempel 6 angka. saatPenuh dipanggil bila 6 digit terisi. */
+  function kotakPin(akar, saatPenuh) {
+    const ins = K.$$('.pin input', akar);
+    ins.forEach((inp, i) => {
+      inp.addEventListener('focus', () => { if (inp.value) inp.select(); });
+      inp.addEventListener('input', () => { inp.value = inp.value.replace(/\D/g, '').slice(-1); if (inp.value && ins[i + 1]) ins[i + 1].focus(); if (ins.every(x => x.value)) saatPenuh(); });
+      inp.addEventListener('keydown', e => { if (e.key === 'Backspace' && !inp.value && ins[i - 1]) ins[i - 1].focus(); });
+      inp.addEventListener('paste', e => { const t = (e.clipboardData.getData('text') || '').replace(/\D/g, '').slice(0, 6); if (t.length) { e.preventDefault(); t.split('').forEach((c, j) => { if (ins[j]) ins[j].value = c; }); if (t.length === 6) saatPenuh(); } });
+    });
+    return {
+      nilai: () => ins.map(i => i.value).join(''),
+      kosongkan: () => { ins.forEach(i => { i.value = ''; }); setTimeout(() => ins[0].focus(), 30); }
+    };
+  }
+  const htmlKotakPin = () => '<div class="pin">' + [0, 1, 2, 3, 4, 5].map(i => '<input inputmode="numeric" autocomplete="off" aria-label="Digit PIN ' + (i + 1) + '">').join('') + '</div>';
+  /** PIN lemah (sama dengan aturan server): kembar atau berurutan. */
+  K.pinLemah = pin => /^(\d)\1{5}$/.test(pin) || '01234567890'.indexOf(pin) > -1 || '09876543210'.indexOf(pin) > -1;
+
+  /**
+   * Alur atur/ganti PIN tanda tangan, dipandu langkah demi langkah dengan 6 kotak.
+   * Pertama kali: PIN baru → ulangi. Ganti: PIN lama (atau kata sandi bila lupa) → PIN baru → ulangi.
+   * Mengembalikan true bila PIN tersimpan.
+   */
+  K.aturPinAlur = function (pengantar) {
+    const ada = !!K.saya().punyaPin;
+    let langkah = ada ? 'lama' : 'baru', pinLama = '', sandi = '', pinBaru = '', pakaiSandi = false, kp = null, kirim = false;
+    const JUDUL = { lama: 'Masukkan PIN lama', baru: 'Buat PIN baru', ulang: 'Ulangi PIN baru' };
+    const urut = ada ? ['lama', 'baru', 'ulang'] : ['baru', 'ulang'];
+    return K.modal({
+      judul: ada ? 'Ganti PIN tanda tangan' : 'Buat PIN tanda tangan', ikon: 'pin', tanpaFokus: true,
+      isi: '<div class="stack" style="gap:14px" data-pinalur></div>',
+      tombol: [{ teks: 'Batal', kelas: 'ghost', nilai: null }, { teks: 'Lanjut', ikon: 'arrow_forward', aksi: (tutup, el) => proses(el) }],
+      saatBuka: el => gambar(el)
+    });
+    function gambar(el, galat) {
+      const w = K.$('[data-pinalur]', el);
+      const no = urut.indexOf(langkah) + 1;
+      w.innerHTML = (pengantar && langkah === urut[0] ? '<div class="note">' + K.ic('info') + '<div>' + K.esc(pengantar) + '</div></div>' : '') +
+        '<div class="c"><div class="tiny muted bold">LANGKAH ' + no + ' DARI ' + urut.length + '</div><div style="font-size:18px;font-weight:800;margin-top:2px">' + (langkah === 'lama' && pakaiSandi ? 'Masukkan kata sandi akun' : JUDUL[langkah]) + '</div></div>' +
+        (langkah === 'lama' && pakaiSandi
+          ? '<div class="field"><input id="pa-sandi" type="password" autocomplete="current-password" placeholder="Kata sandi untuk masuk aplikasi"></div>'
+          : htmlKotakPin()) +
+        '<div class="err c" data-err style="color:var(--coral-ink);font-weight:600;min-height:20px">' + K.esc(galat || '') + '</div>' +
+        (langkah === 'baru' ? '<p class="small muted c" style="margin:0">6 angka yang mudah Anda ingat. Hindari angka kembar atau berurutan seperti 111111 atau 123456.</p>' : '') +
+        (langkah === 'ulang' ? '<p class="small muted c" style="margin:0">Ketik lagi PIN yang sama untuk memastikan tidak salah ketik.</p>' : '') +
+        (langkah === 'lama' ? '<button class="link-btn c" type="button" data-ganti-cara style="display:block;margin:0 auto">' + (pakaiSandi ? 'Pakai PIN lama saja' : 'Lupa PIN lama? Pakai kata sandi akun') + '</button>' : '');
+      const btn = K.$('.modal-f .btn:last-child', el);
+      btn.innerHTML = (langkah === 'ulang' ? K.ic('check') + 'Simpan PIN' : K.ic('arrow_forward') + 'Lanjut');
+      kp = null;
+      const tekan = () => btn.click(); // lewat tombol supaya jendela tertutup otomatis setelah PIN tersimpan
+      if (K.$('.pin', w)) { kp = kotakPin(w, tekan); setTimeout(() => { if (!w.contains(document.activeElement)) K.$('.pin input', w).focus(); }, 60); }
+      else { const sb = K.$('#pa-sandi', w); setTimeout(() => sb.focus(), 60); sb.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); tekan(); } }); }
+      const gc = K.$('[data-ganti-cara]', w);
+      if (gc) gc.addEventListener('click', () => { pakaiSandi = !pakaiSandi; gambar(el); });
     }
-    const isi = '<p class="muted" style="margin:0">' + (keterangan || 'Masukkan PIN 6 digit untuk membubuhkan tanda tangan QR.') + '</p>' +
-      '<div class="pin">' + [0, 1, 2, 3, 4, 5].map(i => '<input inputmode="numeric" maxlength="1" autocomplete="off" aria-label="Digit PIN ' + (i + 1) + '" data-i="' + i + '">').join('') + '</div>' +
+    async function proses(el) {
+      if (kirim) return false;
+      const err = t => { K.$('[data-err]', el).textContent = t; if (kp) kp.kosongkan(); return false; };
+      if (langkah === 'lama') {
+        if (pakaiSandi) { sandi = (K.$('#pa-sandi', el).value || ''); if (!sandi) return err('Isi kata sandi akun.'); pinLama = ''; }
+        else { pinLama = kp.nilai(); if (!/^\d{6}$/.test(pinLama)) return err('Isi 6 angka PIN lama.'); sandi = ''; }
+        langkah = 'baru'; gambar(el); return false;
+      }
+      if (langkah === 'baru') {
+        const v = kp.nilai();
+        if (!/^\d{6}$/.test(v)) return err('Isi 6 angka.');
+        if (K.pinLemah(v)) return err('PIN terlalu mudah ditebak. Pilih kombinasi lain.');
+        pinBaru = v; langkah = 'ulang'; gambar(el); return false;
+      }
+      const v = kp.nilai();
+      if (!/^\d{6}$/.test(v)) return err('Isi 6 angka.');
+      if (v !== pinBaru) { langkah = 'baru'; pinBaru = ''; gambar(el, 'PIN kedua tidak sama dengan yang pertama. Silakan buat ulang.'); return false; }
+      kirim = true;
+      const btn = K.$('.modal-f .btn:last-child', el);
+      try {
+        await K.sibuk(btn, () => K.api('auth.aturPin', Object.assign({ pin: pinBaru }, pinLama ? { pinLama } : {}, sandi ? { sandi } : {}), { tulis: true }));
+      } catch (e) {
+        kirim = false;
+        if (['PIN_SALAH', 'TERKUNCI', 'SANDI_SALAH', 'PIN_LAMA'].indexOf(e.code) > -1) { langkah = 'lama'; pinBaru = ''; gambar(el, e.message); return false; }
+        if (e.code === 'PIN_LEMAH') { langkah = 'baru'; pinBaru = ''; gambar(el, e.message); return false; }
+        langkah = 'ulang'; gambar(el, e.message); return false;
+      }
+      K.s.boot.pengguna = Object.assign({}, K.s.boot.pengguna, { punyaPin: true });
+      K.idb.set('kv', 'boot:' + K.s.email, K.s.boot);
+      K.toast(ada ? 'PIN tanda tangan sudah diganti.' : 'PIN tanda tangan tersimpan. Anda siap menandatangani.', 'ok');
+      return true;
+    }
+  };
+
+  K.mintaPin = async function (judul, keterangan, jalan) {
+    if (!K.saya().punyaPin) {
+      const dibuat = await K.aturPinAlur('Sebelum menandatangani, buat PIN tanda tangan Anda dulu. Cukup sekali.');
+      if (!dibuat) return null;
+    }
+    const isi = '<p class="muted" style="margin:0">' + (keterangan || 'Masukkan PIN 6 digit untuk membubuhkan tanda tangan QR.') + '</p>' + htmlKotakPin() +
       '<div class="err c" data-err style="color:var(--coral-ink);font-weight:600;min-height:20px"></div>';
+    let kp = null;
     return K.modal({
       judul: judul || 'Tanda tangan QR', ikon: 'verified_user', isi, tanpaFokus: true,
       tombol: [{ teks: 'Batal', kelas: 'ghost', nilai: null }, {
         teks: 'Tanda tangani', ikon: 'draw', aksi: async (tutup, el) => {
-          const pin = K.$$('.pin input', el).map(i => i.value).join('');
+          const pin = kp.nilai();
           if (!/^\d{6}$/.test(pin)) { K.$('[data-err]', el).textContent = 'Isi 6 digit PIN.'; return false; }
           if (!jalan) return pin;
           try { return (await jalan(pin)) || true; }
           catch (e) {
-            if (['PIN_SALAH', 'TERKUNCI', 'PIN_BELUM'].indexOf(e.code) > -1) { K.$('[data-err]', el).textContent = e.message; K.$$('.pin input', el).forEach(i => { i.value = ''; }); K.$('.pin input', el).focus(); return false; }
+            if (['PIN_SALAH', 'TERKUNCI', 'PIN_BELUM'].indexOf(e.code) > -1) { K.$('[data-err]', el).textContent = e.message; kp.kosongkan(); return false; }
             throw e;
           }
         }
       }],
       saatBuka: el => {
-        const ins = K.$$('.pin input', el);
-        ins.forEach((inp, i) => {
-          inp.addEventListener('input', () => { inp.value = inp.value.replace(/\D/g, '').slice(-1); if (inp.value && ins[i + 1]) ins[i + 1].focus(); if (ins.every(x => x.value)) K.$('.modal-f .btn:last-child', el).click(); });
-          inp.addEventListener('keydown', e => { if (e.key === 'Backspace' && !inp.value && ins[i - 1]) ins[i - 1].focus(); });
-          inp.addEventListener('paste', e => { const t = (e.clipboardData.getData('text') || '').replace(/\D/g, '').slice(0, 6); if (t.length) { e.preventDefault(); t.split('').forEach((c, j) => { if (ins[j]) ins[j].value = c; }); if (t.length === 6) K.$('.modal-f .btn:last-child', el).click(); } });
-        });
-        setTimeout(() => ins[0].focus(), 80);
+        kp = kotakPin(el, () => K.$('.modal-f .btn:last-child', el).click());
+        setTimeout(() => { if (!K.$('.pin', el).contains(document.activeElement)) K.$('.pin input', el).focus(); }, 80);
       }
     });
   };

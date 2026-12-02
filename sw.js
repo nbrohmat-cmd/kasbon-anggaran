@@ -2,11 +2,11 @@
    - Cangkang aplikasi (HTML/CSS/JS/ikon) disimpan saat dipasang → buka instan, juga tanpa sinyal.
    - Permintaan ke Google Apps Script TIDAK pernah dilayani dari cache (data selalu segar; cache data ada di IndexedDB aplikasi).
    - Font Google: cache-first saat berjalan. Naikkan VERSI setiap merilis perubahan frontend. */
-const VERSI = 'kasbon-v1.0.1';
+const VERSI = 'kasbon-v1.0.2';
 const CANGKANG = [
-  './', './index.html', './manifest.json', './css/app.css?v=1.0.1',
-  './js/config.js?v=1.0.1', './js/lib/qrcode.js?v=1.0.1', './js/lib/xlsx-mini.js?v=1.0.1', './js/core.js?v=1.0.1', './js/shell.js?v=1.0.1',
-  './js/kasbon.js?v=1.0.1', './js/lapangan.js?v=1.0.1', './js/analitik.js?v=1.0.1', './js/admin.js?v=1.0.1', './js/cetak.js?v=1.0.1', './js/main.js?v=1.0.1',
+  './', './index.html', './manifest.json', './css/app.css?v=1.0.2',
+  './js/config.js?v=1.0.2', './js/lib/qrcode.js?v=1.0.2', './js/lib/xlsx-mini.js?v=1.0.2', './js/core.js?v=1.0.2', './js/shell.js?v=1.0.2',
+  './js/kasbon.js?v=1.0.2', './js/lapangan.js?v=1.0.2', './js/analitik.js?v=1.0.2', './js/admin.js?v=1.0.2', './js/cetak.js?v=1.0.2', './js/main.js?v=1.0.2',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'
 ];
 
