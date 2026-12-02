@@ -39,7 +39,11 @@
       K._ulang = true;
       try { K.saatIni.rute.fn(K.saatIni.params); } catch (e) { console.error(e); }
       finally { K._ulang = false; }
-    } else K.perbaruiShell();
+    } else {
+      // jendela (modal) sedang terbuka: gambar ulang ditunda sampai jendela terakhir ditutup
+      if (K.saatIni.rute.opsi.hidup) K._dataTertunda = true;
+      K.perbaruiShell();
+    }
   });
   K.dengar('online', () => { K.perbaruiShell(); if (K.s.online) K.toast('Kembali online.', 'ok'); });
   K.dengar('outbox', () => K.perbaruiShell());

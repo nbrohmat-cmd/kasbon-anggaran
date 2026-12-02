@@ -349,8 +349,9 @@
   };
   K.prefetch = K.debounce(no => { if (!K.s.detail[no]) K.ambilDetail(no).catch(() => { }); }, 120);
 
-  const URUT = ['PELAKSANA', 'KABAG', 'COST_CONTROL', 'DIRUT', 'KEUANGAN', 'KASIR'];
-  const LABEL = { PELAKSANA: 'Dibuat', KABAG: 'Diperiksa', COST_CONTROL: 'Diperiksa', DIRUT: 'Disetujui', KEUANGAN: 'Diketahui', KASIR: 'Diketahui' };
+  /** Alur v1.1: berakhir di Keuangan (setuju = dana cair + tanda terima ber-QR). Kasir menandatangani basah di kertas. */
+  const URUT = ['PELAKSANA', 'KABAG', 'COST_CONTROL', 'DIRUT', 'KEUANGAN'];
+  const LABEL = { PELAKSANA: 'Dibuat', KABAG: 'Diperiksa', COST_CONTROL: 'Diperiksa', DIRUT: 'Disetujui', KEUANGAN: 'Dicairkan', KASIR: 'Diketahui' };
   K.LABEL_TTD = LABEL; K.URUT_TTD = URUT;
 
   K.rute('kasbon/:no', function (p) {
@@ -382,8 +383,7 @@
         kls = t.keputusan === 'TOLAK' || t.keputusan === 'REVISI' ? 'bad' : 'done'; ikon = kls === 'bad' ? 'cancel' : 'check_circle';
         isi = '<small>' + esc(t.nama) + '</small><small>' + esc(t.atasNama ? 'a.n. ' + K.PERAN_NAMA[t.atasNama] : (t.jabatan || K.PERAN_NAMA[peran])) + '</small>' + (t.catatan ? '<div class="note-q">"' + esc(t.catatan) + '"</div>' : '') +
           '<div class="qr-id">' + ic('qr_code_2') + esc(t.id.slice(0, 9)) + '</div><small>' + esc(K.tglJam(t.waktu)) + '</small>';
-      } else if (peran === sekarang && !ditolak) { kls = 'now'; ikon = 'radio_button_checked'; isi = '<small>Menunggu ' + esc(K.PERAN_NAMA[peran]) + '</small>' + (d.bisa.putuskan ? '<button class="btn xs" type="button" data-aksi="setuju" style="margin-top:8px">' + ic('draw') + 'Beri TTD QR</button>' : ''); }
-      else if (peran === 'KASIR' && ['DISETUJUI', 'CAIR_SEBAGIAN'].indexOf(k.status) > -1) { kls = 'now'; ikon = 'radio_button_checked'; isi = '<small>Menunggu penyerahan dana</small>'; }
+      } else if (peran === sekarang && !ditolak) { kls = 'now'; ikon = 'radio_button_checked'; isi = '<small>Menunggu ' + esc(K.PERAN_NAMA[peran]) + '</small>' + (d.bisa.putuskan ? '<button class="btn xs" type="button" data-aksi="setuju" style="margin-top:8px">' + ic(peran === 'KEUANGAN' ? 'payments' : 'draw') + (peran === 'KEUANGAN' ? 'Setujui &amp; Cairkan' : 'Beri TTD QR') + '</button>' : ''); }
       else isi = '<small>Antrean</small>';
       return '<div class="step ' + kls + '"><div class="k">Tahap 0' + (i + 1) + (kls === 'now' ? ' · AKTIF' : '') + ic(ikon) + '</div><b>' + LABEL[peran] + ' ' + (peran === 'PELAKSANA' ? '' : '') + '</b><small style="color:var(--ink);font-weight:700">' + esc(K.PERAN_NAMA[peran]) + '</small>' + isi + '</div>';
     }).join('') + (tolakT ? '' : '');
@@ -396,6 +396,10 @@
     const ttdTerakhir = d.ttd.concat(d.laporan ? d.laporan.ttd || [] : []).sort((a, b) => a.waktu < b.waktu ? -1 : 1).pop();
     const rap = d.rap;
     const koreksi = b.koreksi;
+    const keuTahap = b.putuskan && b.peranTahap === 'KEUANGAN';
+    const urlTT = tt => '#/cetak/tt/' + encodeURIComponent(no) + '/' + encodeURIComponent(tt);
+    const aktifCair = d.pencairan.filter(x => x.status !== 'BATAL');
+    const tahapAkhir = aktifCair.reduce((m, x) => !m || x.tahapKe > m.tahapKe ? x : m, null);
     const pctCair = k.setuju ? Math.round(k.cair / k.setuju * 100) : 0;
 
     // tabel akun
@@ -414,17 +418,18 @@
       '<tr class="tot"><td>Total</td><td class="rp">' + K.rp(k.aju) + '</td><td class="rp" id="tot-setuju">' + K.rp(k.setuju) + '</td>' + (rap ? '<td></td><td class="small">Efisiensi ' + (k.aju ? ((k.setuju - k.aju) / k.aju * 100).toFixed(1).replace('.', ',') : 0) + '%</td>' : '') + '</tr></tbody></table></div></div>';
 
     // keputusan
-    const keputusan = b.putuskan ? '<div class="card" style="border:2px solid var(--violet-200)"><div class="decision"><span class="tile butter" style="width:48px;height:48px;border-radius:16px;display:grid;place-items:center">' + ic('gavel') + '</span><div class="t"><h3 style="margin:0;font-size:17px">Keputusan ' + esc(K.PERAN_NAMA[b.peranTahap]) + '</h3><p class="small muted" style="margin:2px 0 0">' + (koreksi ? 'Anda bisa mengoreksi nilai disetujui per akun di tabel. ' : '') + 'Nilai saat ini ' + K.rp(k.setuju) + '.</p></div>' +
-      '<button class="btn ghost" type="button" data-aksi="revisi">' + ic('undo') + 'Kembalikan Revisi</button><button class="btn rose" type="button" data-aksi="tolak">' + ic('block') + 'Tolak</button><button class="btn" type="button" data-aksi="setuju">' + ic('draw') + 'Setujui &amp; TTD QR</button></div></div>' : '';
+    const keputusan = b.putuskan ? '<div class="card" style="border:2px solid var(--violet-200)"><div class="decision"><span class="tile butter" style="width:48px;height:48px;border-radius:16px;display:grid;place-items:center">' + ic('gavel') + '</span><div class="t"><h3 style="margin:0;font-size:17px">Keputusan ' + esc(K.PERAN_NAMA[b.peranTahap]) + '</h3><p class="small muted" style="margin:2px 0 0">' + (koreksi ? 'Anda bisa mengoreksi nilai disetujui per akun di tabel. ' : '') + 'Nilai saat ini ' + K.rp(k.setuju) + '.' + (keuTahap ? ' Persetujuan Keuangan sekaligus <b>mencairkan dana</b> dan menerbitkan tanda terima ber-QR.' : '') + '</p></div>' +
+      '<button class="btn ghost" type="button" data-aksi="revisi">' + ic('undo') + 'Kembalikan Revisi</button><button class="btn rose" type="button" data-aksi="tolak">' + ic('block') + 'Tolak</button><button class="btn" type="button" data-aksi="setuju">' + ic(keuTahap ? 'payments' : 'draw') + (keuTahap ? 'Setujui &amp; Cairkan' : 'Setujui &amp; TTD QR') + '</button></div></div>' : '';
 
     // pencairan
     const adaCair = d.pencairan.length || b.catatCair;
-    const kartuCair = adaCair ? '<div class="card"><div class="card-h"><div><h2>Pencairan Bertahap</h2><p>Keuangan mencatat tahap, Kasir menyerahkan dana dengan bukti.</p></div>' + (b.catatCair ? '<button class="btn sm" type="button" data-aksi="catat-cair">' + ic('add') + 'Catat Pencairan</button>' : '') + '</div>' +
-      '<div class="row between small" style="margin-bottom:10px"><span>Dicairkan <b>' + K.rp(k.cair) + '</b> dari ' + K.rp(k.setuju) + '</span><span class="muted">Belum ditransfer ' + K.rp(Math.max(0, k.setuju - k.cair)) + '</span></div><div class="bar" style="margin-bottom:14px"><i style="width:' + pctCair + '%"></i></div>' +
-      (d.pencairan.length ? '<div class="list">' + d.pencairan.map(c => '<div class="entry"><span class="tile ' + (c.status === 'DISERAHKAN' ? 'mint' : c.status === 'BATAL' ? 'rose' : 'butter') + '" style="width:40px;height:40px;border-radius:12px;display:grid;place-items:center">' + ic(c.status === 'DISERAHKAN' ? 'check' : c.status === 'BATAL' ? 'close' : 'hourglass_top') + '</span><div class="t"><b>Tahap ' + c.tahapKe + ' · ' + K.rp(c.nominal) + '</b><small>' + esc(K.tgl(c.tanggal)) + ' · ' + esc(c.metode === 'TUNAI' ? 'Tunai' : 'Transfer') + (c.status === 'DISERAHKAN' ? ' · diserahkan ' + esc(K.tglJam(c.waktuSerah)) : c.status === 'BATAL' ? ' · dibatalkan' : ' · menunggu Kasir') + (c.catatan ? ' · ' + esc(c.catatan) : '') + '</small></div>' +
+    const kartuCair = adaCair ? '<div class="card" id="kartu-cair"><div class="card-h"><div><h2>Pencairan &amp; Tanda Terima</h2><p>Keuangan mencairkan dana (penuh atau bertahap). Cetak tanda terima, lalu Kasir dan pengaju menandatanganinya saat uang diserahkan.</p></div>' + (b.catatCair ? '<button class="btn sm" type="button" data-aksi="catat-cair">' + ic('payments') + (aktifCair.length ? 'Cairkan Tahap Berikutnya' : 'Cairkan') + '</button>' : '') + '</div>' +
+      '<div class="row between small" style="margin-bottom:10px"><span>Dicairkan <b>' + K.rp(k.cair) + '</b> dari ' + K.rp(k.setuju) + '</span><span class="muted">Belum dicairkan ' + K.rp(Math.max(0, k.setuju - k.cair)) + '</span></div><div class="bar" style="margin-bottom:14px"><i style="width:' + pctCair + '%"></i></div>' +
+      (d.pencairan.length ? '<div class="list">' + d.pencairan.map(c => '<div class="entry tt-row"><span class="tile ' + (c.status === 'DISERAHKAN' ? 'mint' : c.status === 'BATAL' ? 'rose' : 'butter') + '" style="width:40px;height:40px;border-radius:12px;display:grid;place-items:center">' + ic(c.status === 'DISERAHKAN' ? 'check' : c.status === 'BATAL' ? 'close' : 'hourglass_top') + '</span><div class="t"><b>Tahap ' + c.tahapKe + ' · ' + K.rp(c.nominal) + '</b><small>' + esc(K.tgl(c.tanggal)) + ' · ' + esc(c.metode === 'TUNAI' ? 'Tunai' : 'Transfer') + (c.status === 'DISERAHKAN' ? ' · dicairkan' : c.status === 'BATAL' ? ' · dibatalkan' : ' · menunggu dituntaskan (data lama)') + (c.catatan ? ' · ' + esc(c.catatan) : '') + '</small>' + (c.noTT ? '<small class="mono">' + ic('receipt_long') + ' ' + esc(c.noTT) + '</small>' : '') + '</div>' +
         (c.bukti.length ? '<span class="thumb" data-foto="' + esc(c.bukti[0]) + '"><img data-berkas="' + esc(c.bukti[0]) + '" alt=""></span>' : '') +
-        (c.status === 'DICATAT' && b.serahkan ? '<button class="btn sm mint" type="button" data-serah="' + esc(c.id) + '">' + ic('handshake') + 'Serahkan</button>' : '') +
-        (c.status === 'DICATAT' && b.batalCair ? '<button class="btn xs ghost" type="button" data-batal-cair="' + esc(c.id) + '">Batal</button>' : '') + '</div>').join('') + '</div>' : '<p class="muted small" style="margin:0">Belum ada tahap pencairan.</p>') + '</div>' : '';
+        (c.noTT ? '<a class="btn sm ' + (c.status === 'BATAL' ? 'ghost' : 'soft') + '" href="' + urlTT(c.noTT) + '">' + ic('print') + 'Tanda Terima</a>' : '') +
+        (c.status === 'DICATAT' && b.serahkan ? '<button class="btn sm mint" type="button" data-serah="' + esc(c.id) + '">' + ic('task_alt') + 'Tuntaskan</button>' : '') +
+        (b.batalCair && (c.status === 'DICATAT' || (c.status === 'DISERAHKAN' && tahapAkhir && tahapAkhir.id === c.id)) ? '<button class="btn xs ghost" type="button" data-batal-cair="' + esc(c.id) + '" data-st="' + esc(c.status) + '">Batal</button>' : '') + '</div>').join('') + '</div>' : '<p class="muted small" style="margin:0">Belum ada pencairan.</p>') + '</div>' : '';
 
     // pengeluaran
     const adaKeluar = d.pengeluaran.length || b.catatPengeluaran;
@@ -443,9 +448,9 @@
         '<div class="tbl-wrap"><table class="tbl resp"><thead><tr><th>Akun</th><th class="rp">Disetujui</th><th class="rp">Realisasi</th><th class="rp">Selisih</th><th>Penjelasan</th></tr></thead><tbody>' + L.akun.map(a => '<tr class="' + (a.selisih < 0 ? 'over' : '') + '"><td data-l="Akun"><span class="mono bold">' + esc(a.kodeAkun) + '</span> ' + esc(K.namaAkun(a.kodeAkun)) + '</td><td class="rp" data-l="Disetujui">' + K.rp(a.disetujui) + '</td><td class="rp" data-l="Realisasi">' + K.rp(a.realisasi) + '</td><td class="rp" data-l="Selisih" style="color:' + (a.selisih < 0 ? 'var(--coral-ink)' : 'var(--green-ink)') + '">' + K.rp(a.selisih) + '</td><td data-l="Penjelasan" class="small">' + esc(a.penjelasan || '') + '</td></tr>').join('') + '</tbody></table></div>' +
         (nkEntri.length ? '<h3 style="font-size:15px;margin:18px 0 8px">Nota Kontan Pengganti (' + nkEntri.length + ')</h3><div class="list">' + nkEntri.map(e => '<div class="entry" style="flex-wrap:wrap">' + (e.bukti[0] ? '<span class="thumb" data-foto="' + esc(e.bukti[0]) + '"><img data-berkas="' + esc(e.bukti[0]) + '" alt=""></span>' : '') + '<div class="t"><b>' + esc(e.nk.no) + ' · ' + K.rp(e.nominal) + '</b><small>' + esc(K.ALASAN_NK[e.nk.alasan] || e.nk.alasan) + ' · ' + esc(e.nk.penjual) + '</small><small>"' + esc(e.nk.keterangan) + '"</small>' + (e.nk.catatan ? '<small style="color:var(--coral-ink)">CC: ' + esc(e.nk.catatan) + '</small>' : '') + '</div>' +
           (ccPutus ? '<div class="row" data-nk="' + esc(e.nk.no) + '"><div class="seg"><button type="button" data-nkv="DITERIMA" class="' + (e.nk.status === 'DITERIMA' ? 'on' : '') + '">Terima</button><button type="button" data-nkv="DITOLAK" class="' + (e.nk.status === 'DITOLAK' ? 'on' : '') + '">Tolak</button></div><input class="inp" data-nkc placeholder="Catatan (wajib bila ditolak)" style="min-width:200px;flex:1" value="' + esc(e.nk.catatan || '') + '"></div>' : '<span class="chip ' + (e.nk.status === 'DITERIMA' ? 'c-selesai' : e.nk.status === 'DITOLAK' ? 'c-tolak' : 'c-tunggu') + '">' + esc(e.nk.status) + '</span>') + '</div>').join('') + '</div>' : '') +
-        (b.putuskanLaporan ? '<div class="decision" style="margin-top:16px"><div class="t"><b>Keputusan ' + esc(K.PERAN_NAMA[b.peranLaporan]) + '</b><div class="small muted">' + (ccPutus ? 'Verifikasi bukti nota dan putuskan setiap nota kontan.' : b.peranLaporan === 'KEUANGAN' ? 'Proses akuntansi: hitung selisih netto dan teruskan ke Kasir.' : 'Mengetahui laporan realisasi.') + '</div></div><button class="btn ghost" type="button" data-aksi="lap-revisi">' + ic('undo') + 'Kembalikan</button><button class="btn" type="button" data-aksi="lap-setuju">' + ic('draw') + 'Setujui &amp; TTD QR</button></div>' : '') +
-        (b.selesaikan ? '<div class="note warn" style="margin-top:16px">' + ic('sync_alt') + '<div style="flex:1"><b>Penyelesaian selisih</b>' + (L.netto > 0 ? 'Terima pengembalian sisa ' + K.rp(L.netto) + ' dari pelaksana.' : 'Bayar kekurangan ' + K.rp(-L.netto) + ' kepada pelaksana.') + '</div><button class="btn sm" type="button" data-aksi="selesaikan">' + ic('handshake') + 'Selesaikan</button></div>' : '') +
-        (d.penyelesaian.length ? '<div class="note ok" style="margin-top:16px">' + ic('verified') + '<div><b>' + (d.penyelesaian[0].jenis === 'PENGEMBALIAN_SISA' ? 'Sisa dikembalikan' : 'Kekurangan dibayar') + ' ' + K.rp(d.penyelesaian[0].nominal) + '</b>' + esc(K.tgl(d.penyelesaian[0].tanggal)) + (d.penyelesaian[0].catatan ? ' · ' + esc(d.penyelesaian[0].catatan) : '') + '</div>' + (d.penyelesaian[0].bukti[0] ? '<span class="thumb" data-foto="' + esc(d.penyelesaian[0].bukti[0]) + '"><img data-berkas="' + esc(d.penyelesaian[0].bukti[0]) + '" alt=""></span>' : '') + '</div>' : '') + '</div>';
+        (b.putuskanLaporan ? '<div class="decision" style="margin-top:16px"><div class="t"><b>Keputusan ' + esc(K.PERAN_NAMA[b.peranLaporan]) + '</b><div class="small muted">' + (ccPutus ? 'Verifikasi bukti nota dan putuskan setiap nota kontan.' : b.peranLaporan === 'KEUANGAN' ? 'Tahap terakhir: kasbon selesai' + (L.netto ? ' dan tanda terima ' + (L.netto > 0 ? 'pengembalian sisa ' : 'kekurangan bayar ') + K.rp(Math.abs(L.netto)) + ' diterbitkan.' : '.') : 'Mengetahui laporan realisasi.') + '</div></div><button class="btn ghost" type="button" data-aksi="lap-revisi">' + ic('undo') + 'Kembalikan</button><button class="btn" type="button" data-aksi="lap-setuju">' + ic(b.peranLaporan === 'KEUANGAN' ? 'task_alt' : 'draw') + (b.peranLaporan === 'KEUANGAN' ? 'Setujui &amp; Selesaikan' : 'Setujui &amp; TTD QR') + '</button></div>' : '') +
+        (b.selesaikan ? '<div class="note warn" style="margin-top:16px">' + ic('sync_alt') + '<div style="flex:1"><b>Penyelesaian selisih (data lama)</b>' + (L.netto > 0 ? 'Pengembalian sisa ' + K.rp(L.netto) + ' dari pelaksana.' : 'Kekurangan ' + K.rp(-L.netto) + ' dibayar ke pelaksana.') + ' Selesaikan untuk menerbitkan tanda terima.</div><button class="btn sm" type="button" data-aksi="selesaikan">' + ic('task_alt') + 'Selesaikan</button></div>' : '') +
+        (d.penyelesaian.length ? '<div class="note ok" style="margin-top:16px;align-items:center">' + ic('verified') + '<div style="flex:1"><b>' + (d.penyelesaian[0].jenis === 'PENGEMBALIAN_SISA' ? 'Sisa dikembalikan' : 'Kekurangan dibayar') + ' ' + K.rp(d.penyelesaian[0].nominal) + '</b>' + esc(K.tgl(d.penyelesaian[0].tanggal)) + (d.penyelesaian[0].metode ? ' · ' + (d.penyelesaian[0].metode === 'TUNAI' ? 'Tunai' : 'Transfer') : '') + (d.penyelesaian[0].noTT ? ' · <span class="mono">' + esc(d.penyelesaian[0].noTT) + '</span>' : '') + (d.penyelesaian[0].catatan ? ' · ' + esc(d.penyelesaian[0].catatan) : '') + '</div>' + (d.penyelesaian[0].noTT ? '<a class="btn sm soft" href="' + urlTT(d.penyelesaian[0].noTT) + '">' + ic('print') + 'Tanda Terima</a>' : '') + (d.penyelesaian[0].bukti[0] ? '<span class="thumb" data-foto="' + esc(d.penyelesaian[0].bukti[0]) + '"><img data-berkas="' + esc(d.penyelesaian[0].bukti[0]) + '" alt=""></span>' : '') + '</div>' : '') + '</div>';
     } else if (b.kirimLaporan) {
       kartuLap = '<div class="banner"><div class="art">' + ic('receipt_long') + '</div><div class="txt"><b>Laporan realisasi</b><p>Jatuh tempo ' + esc(K.tgl(k.tempo)) + '. Rekap per akun dibuat otomatis dari catatan pengeluaran Anda.</p></div><a class="btn" href="#/realisasi/' + encodeURIComponent(no) + '">Buat Laporan ' + ic('arrow_forward') + '</a></div>';
     }
@@ -457,7 +462,8 @@
     const perhatian = k.jalur === 'DIREKSI' && k.status === 'MENUNGGU_DIRUT' ? '<div class="card" style="background:var(--violet-deep);color:#fff;border:0"><b class="small" style="letter-spacing:.06em">' + ic('info') + ' PERHATIAN DIREKTUR</b><p style="margin:10px 0 0;font-size:14px">Pengajuan ini melebihi ambang ' + K.rp(K.pengaturan('AMBANG_DIRUT')) + '. Persetujuan Anda membuka akses pencairan sebesar <b>' + K.rp(k.setuju) + '</b>.</p></div>' : '';
 
     const aksiUtama = b.kirim ? '<a class="btn ghost" href="#/ubah/' + encodeURIComponent(no) + '">' + ic('edit') + 'Ubah Draf</a><button class="btn" type="button" data-aksi="kirim">' + ic('send') + 'Kirim &amp; TTD</button>'
-      : b.putuskan ? '<button class="btn" type="button" data-aksi="setuju">' + ic('verified_user') + 'Tanda Tangani QR Sekarang</button>'
+      : b.putuskan ? '<button class="btn" type="button" data-aksi="setuju">' + ic(keuTahap ? 'payments' : 'verified_user') + (keuTahap ? 'Setujui &amp; Cairkan' : 'Tanda Tangani QR Sekarang') + '</button>'
+        : b.catatCair ? '<button class="btn" type="button" data-aksi="catat-cair">' + ic('payments') + 'Cairkan ' + K.rpS(Math.max(0, sisaCair)) + '</button>'
         : b.catatPengeluaran ? '<a class="btn" href="#/catat/' + encodeURIComponent(no) + '">' + ic('photo_camera') + 'Catat Pengeluaran</a>' : '';
 
     const html = '<div class="page-h"><div><div class="crumb"><a href="#/kasbon">Kasbon</a>' + ic('chevron_right') + 'Persetujuan berjenjang' + (k.jalur === 'DIREKSI' ? ' <span class="chip c-telat">Jalur Direksi &gt; ' + K.rpS(K.pengaturan('AMBANG_DIRUT')) + '</span>' : '') + '</div><h1>Kasbon Anggaran: <span class="mono" style="font-size:.8em">' + esc(no) + '</span></h1></div><div class="row"><a class="btn ghost" href="#/cetak/pengajuan/' + encodeURIComponent(no) + '">' + ic('print') + 'Cetak A4</a>' + aksiUtama + '</div></div>' +
@@ -467,7 +473,7 @@
       '<div class="mini" style="background:var(--butter)"><small>Nilai disetujui ' + ic('verified') + '</small><b>' + K.rp(k.setuju) + '</b><span>' + (k.setuju !== k.aju ? 'Koreksi ' + K.rp(k.setuju - k.aju) : 'Tanpa koreksi') + '</span></div>' +
       '<div class="mini" style="background:var(--mint)"><small>Total dicairkan ' + ic('payments') + '</small><b>' + K.rp(k.cair) + '</b><div class="bar green"><i style="width:' + pctCair + '%"></i></div><span>' + pctCair + '% dari disetujui</span></div>' +
       '<div class="mini" style="background:var(--sky)"><small>Dilaporkan ' + ic('hourglass_top') + '</small><b>' + K.rp(d.laporan ? d.laporan.realisasi : 0) + '</b><span>' + (d.laporan ? K.STATUS_LAP[d.laporan.status][0] : 'Tercatat ' + K.rp(tercatat)) + '</span></div></div></div>' +
-      '<div class="card"><div class="card-h"><div><h2>Progres Persetujuan Bertingkat</h2><p>Alur otorisasi 6 tahap dengan segel HMAC di server' + (k.put > 1 ? ' · putaran ' + k.put : '') + '</p></div><span class="chip c-selesai">' + ic('verified') + ' HMAC-SHA256</span></div><div class="steps">' + stepper(d) + '</div></div>' +
+      '<div class="card"><div class="card-h"><div><h2>Progres Persetujuan Bertingkat</h2><p>Alur otorisasi 5 tahap, berakhir di Keuangan (setuju = dana cair)' + (k.put > 1 ? ' · putaran ' + k.put : '') + '</p></div><span class="chip c-selesai">' + ic('verified') + ' HMAC-SHA256</span></div><div class="steps">' + stepper(d) + '</div></div>' +
       '<div class="grid g-side"><div class="stack">' + tabelAkun + keputusan + kartuCair + kartuKeluar + kartuLap + '</div><div class="stack">' + perhatian + qr + log + '</div></div>';
 
     K.pasang({
@@ -486,9 +492,15 @@
         K.on(el, 'click', '[data-aksi]', (e, t) => aksiDetail(t.getAttribute('data-aksi'), d, el, t));
         K.on(el, 'click', '[data-serah]', (e, t) => K.serahkanDana(d, t.getAttribute('data-serah')));
         K.on(el, 'click', '[data-batal-cair]', async (e, t) => {
-          const alasan = await mintaCatatan('Batalkan tahap pencairan', 'Alasan pembatalan (opsional)', false);
+          const id = t.getAttribute('data-batal-cair'), lama = t.getAttribute('data-st') === 'DICATAT';
+          const c = d.pencairan.find(x => x.id === id) || {};
+          const alasan = await mintaCatatan('Batalkan pencairan tahap ' + c.tahapKe, lama ? 'Alasan pembatalan (opsional)' : 'Alasan pembatalan. Tanda terima ' + (c.noTT || '') + ' akan ditandai DIBATALKAN saat QR-nya dipindai.', !lama);
           if (alasan === null) return;
-          try { await K.api('pencairan.batal', { id: t.getAttribute('data-batal-cair'), alasan }, { tulis: true }); K.toast('Tahap dibatalkan.', 'ok'); muatUlang(no); } catch (er) { K.galat(er); }
+          try {
+            const ok = lama ? await K.api('pencairan.batal', { id, alasan }, { tulis: true })
+              : await K.mintaPin('Batalkan pencairan', 'Batalkan tahap ' + c.tahapKe + ' sebesar <b>' + K.rp(c.nominal) + '</b>. Minta kembali lembar tanda terima yang sudah dicetak.', pin => K.api('pencairan.batal', { id, alasan, pin }, { tulis: true }));
+            if (ok) { K.toast('Tahap pencairan dibatalkan.', 'ok'); muatUlang(no); }
+          } catch (er) { K.galat(er); }
         });
       }
     });
@@ -524,9 +536,22 @@
         K.$$('[data-koreksi]', el).forEach(inp => { const kode = inp.getAttribute('data-koreksi'); const a = d.akun.find(x => x.kodeAkun === kode); const v = K.angka(inp.value); if (a && v !== a.disetujui) koreksi[kode] = v; });
         const total = d.akun.reduce((s, a) => s + (koreksi[a.kodeAkun] !== undefined ? koreksi[a.kodeAkun] : a.disetujui), 0);
         const kata = { setuju: 'Setujui', revisi: 'Kembalikan', tolak: 'Tolak' }[aksi];
-        const ok = await K.mintaPin(kata + ' & tanda tangani', kata + ' kasbon ' + esc(no) + (aksi === 'setuju' ? ' dengan nilai <b>' + K.rp(total) + '</b>' + (Object.keys(koreksi).length ? ' (dikoreksi)' : '') : '') + '.',
-          pin => K.api('kasbon.putuskan', { no, keputusan: aksi === 'setuju' ? 'SETUJU' : aksi === 'revisi' ? 'REVISI' : 'TOLAK', catatan, pin, disetujui: koreksi }, { tulis: true }));
-        if (ok) { K.toast(aksi === 'setuju' ? 'Disetujui & ditandatangani. Status: ' + (K.STATUS[ok.status] || [ok.status])[0] : 'Keputusan tersimpan.', 'ok'); muatUlang(no); }
+        // Keuangan = tahap terakhir: setuju sekaligus mencairkan
+        let cair = null;
+        if (aksi === 'setuju' && d.bisa.peranTahap === 'KEUANGAN') {
+          cair = await K.formCair({ judul: 'Setujui & Cairkan', sub: esc(no) + ' · ' + esc(k.nmPem) + ' · disetujui ' + K.rp(total), sisa: total, bolehTunda: true });
+          if (!cair) return;
+          if (cair.tunda) cair = null;
+        }
+        const ket = kata + ' kasbon ' + esc(no) + (aksi === 'setuju' ? ' dengan nilai <b>' + K.rp(total) + '</b>' + (Object.keys(koreksi).length ? ' (dikoreksi)' : '') : '') + '.' +
+          (cair ? '<br>Dana dicairkan <b>' + K.rp(cair.nominal) + '</b> (' + (cair.metode === 'TUNAI' ? 'tunai' : 'transfer') + ')' + (cair.nominal < total ? ', sisa ' + K.rp(total - cair.nominal) + ' dicairkan nanti' : '') + '.' : '');
+        const ok = await K.mintaPin(cair ? 'Setujui & cairkan' : kata + ' & tanda tangani', ket,
+          pin => K.api('kasbon.putuskan', { no, keputusan: aksi === 'setuju' ? 'SETUJU' : aksi === 'revisi' ? 'REVISI' : 'TOLAK', catatan, pin, disetujui: koreksi, cair: cair || undefined }, { tulis: true }));
+        if (ok) {
+          K.toast(ok.cair ? 'Disetujui & dana dicairkan ' + K.rp(ok.cair.nominal) + '.' : aksi === 'setuju' ? 'Disetujui & ditandatangani. Status: ' + (K.STATUS[ok.status] || [ok.status])[0] : 'Keputusan tersimpan.', 'ok');
+          muatUlang(no);
+          if (ok.cair) K.tawarCetakTT(no, ok.cair.noTandaTerima, ok.cair.nominal, 'CAIR');
+        }
       } else if (aksi === 'catat-cair') {
         K.catatPencairan(k, d);
       } else if (aksi === 'lap-setuju' || aksi === 'lap-revisi') {
@@ -543,8 +568,17 @@
           if (on) nk[w.getAttribute('data-nk')] = { status: on.getAttribute('data-nkv'), catatan: cat };
         });
         if (aksi === 'lap-setuju' && kurang) return K.toast('Putuskan nota kontan ' + kurang + ' dulu.', 'warn');
-        const ok = await K.mintaPin(aksi === 'lap-setuju' ? 'Setujui laporan' : 'Kembalikan laporan', 'Laporan ' + esc(L.no) + ' · realisasi ' + K.rp(L.realisasi) + '.', pin => K.api('laporan.putuskan', { noLaporan: L.no, keputusan: aksi === 'lap-setuju' ? 'SETUJU' : 'REVISI', catatan, pin, nk }, { tulis: true }));
-        if (ok) { K.toast('Keputusan laporan tersimpan.', 'ok'); muatUlang(no); }
+        const akhir = aksi === 'lap-setuju' && d.bisa.peranLaporan === 'KEUANGAN';
+        const netto = L.netto === null ? L.dicairkan - (L.diterima === null ? L.realisasi : L.diterima) : L.netto;
+        let selisih = null;
+        if (akhir && netto) { selisih = await K.formSelisih(d, netto); if (!selisih) return; }
+        const ok = await K.mintaPin(akhir ? 'Setujui & selesaikan' : aksi === 'lap-setuju' ? 'Setujui laporan' : 'Kembalikan laporan', 'Laporan ' + esc(L.no) + ' · realisasi ' + K.rp(L.realisasi) + '.' + (akhir ? '<br>Kasbon <b>selesai</b>' + (netto ? '; tanda terima ' + (netto > 0 ? 'pengembalian sisa ' : 'kekurangan bayar ') + '<b>' + K.rp(Math.abs(netto)) + '</b> diterbitkan.' : ' tanpa selisih.') : ''),
+          pin => K.api('laporan.putuskan', { noLaporan: L.no, keputusan: aksi === 'lap-setuju' ? 'SETUJU' : 'REVISI', catatan, pin, nk, selisih: selisih || undefined }, { tulis: true }));
+        if (ok) {
+          K.toast(akhir ? 'Laporan disetujui. Kasbon selesai.' : 'Keputusan laporan tersimpan.', 'ok');
+          muatUlang(no);
+          if (akhir && ok.noTandaTerima) K.tawarCetakTT(no, ok.noTandaTerima, Math.abs(ok.netto), ok.netto > 0 ? 'SISA' : 'KURANG');
+        }
       } else if (aksi === 'selesaikan') {
         K.selesaikanSelisih(d);
       }
@@ -568,48 +602,88 @@
     });
   };
 
-  K.catatPencairan = function (k, d) {
-    const tercatat = d ? d.pencairan.filter(x => x.status !== 'BATAL').reduce((s, x) => s + x.nominal, 0) : (k.cair + (k.pend || 0));
-    const sisa = k.setuju - tercatat;
-    let metode = 'TRANSFER';
+  /** Formulir pencairan: dipakai saat Keuangan menyetujui (bolehTunda) dan saat mencairkan tahap berikutnya. */
+  K.formCair = function (o) {
+    let metode = K.ls.get('metodeCair', 'TUNAI') === 'TRANSFER' ? 'TRANSFER' : 'TUNAI';
     return K.modal({
-      judul: 'Catat Pencairan', ikon: 'currency_exchange', sub: esc(k.no) + ' · sisa ' + K.rp(sisa),
-      isi: '<div class="field"><label for="c-nom">Nominal tahap ini</label><div class="money big"><span>Rp</span><input id="c-nom" inputmode="numeric" value="' + K.rp(sisa, false) + '"></div><span class="hint">Maksimal ' + K.rp(sisa) + '</span></div>' +
-        '<div class="field"><label>Metode</label><div class="seg" id="c-met"><button type="button" class="on" data-m="TRANSFER">' + ic('account_balance') + 'Transfer</button><button type="button" data-m="TUNAI">' + ic('payments') + 'Tunai</button></div></div>' +
-        '<div class="grid g2"><div class="field"><label for="c-tgl">Tanggal</label><input id="c-tgl" type="date" value="' + K.hariIni() + '"></div><div class="field"><label for="c-cat">Catatan <span class="opt">opsional</span></label><input id="c-cat" maxlength="300" placeholder="Mis. BCA a.n. Budi"></div></div>',
+      judul: o.judul, ikon: 'payments', sub: o.sub,
+      isi: (o.bolehTunda ? '<label class="row nowrap small bold" style="gap:8px;margin-bottom:12px;cursor:pointer"><input type="checkbox" id="c-skr" checked style="width:18px;height:18px"> Cairkan sekarang <span class="muted" style="font-weight:500">(hapus centang bila dana dicairkan nanti)</span></label>' : '') +
+        '<div id="c-isi"><div class="field"><label for="c-nom">Nominal dicairkan</label><div class="money big"><span>Rp</span><input id="c-nom" inputmode="numeric" value="' + K.rp(o.sisa, false) + '"></div><span class="hint">Maksimal ' + K.rp(o.sisa) + '. Isi lebih kecil untuk pencairan bertahap; sisanya dicairkan nanti.</span></div>' +
+        '<div class="field"><label>Metode</label><div class="seg" id="c-met"><button type="button" data-m="TUNAI" class="' + (metode === 'TUNAI' ? 'on' : '') + '">' + ic('payments') + 'Tunai</button><button type="button" data-m="TRANSFER" class="' + (metode === 'TRANSFER' ? 'on' : '') + '">' + ic('account_balance') + 'Transfer</button></div></div>' +
+        '<div class="grid g2"><div class="field"><label for="c-tgl">Tanggal</label><input id="c-tgl" type="date" value="' + K.hariIni() + '" max="' + K.hariIni() + '"></div><div class="field"><label for="c-cat">Catatan <span class="opt">opsional</span></label><input id="c-cat" maxlength="300" placeholder="Mis. BCA a.n. penerima"></div></div>' +
+        '<div class="note">' + ic('receipt_long') + '<div><b>Tanda terima</b>Setelah disimpan, cetak tanda terima (2 lembar). Kasir dan pengaju menandatanganinya saat uang diserahkan.</div></div></div>',
       tombol: [{ teks: 'Batal', kelas: 'ghost', nilai: null }, {
-        teks: 'Catat & Kirim ke Kasir', ikon: 'send', aksi: async (t, el) => {
+        teks: 'Lanjut ke PIN', ikon: 'arrow_forward', aksi: (t, el) => {
+          if (o.bolehTunda && !K.$('#c-skr', el).checked) return { tunda: true };
           const nominal = K.angka(K.$('#c-nom', el).value);
-          if (!(nominal > 0) || nominal > sisa) { K.toast('Nominal harus 1 sampai ' + K.rp(sisa) + '.', 'warn'); return false; }
-          const r = await K.api('pencairan.catat', { no: k.no, nominal, metode, tanggal: K.$('#c-tgl', el).value, catatan: K.$('#c-cat', el).value }, { tulis: true });
-          K.toast('Tahap ' + r.tahapKe + ' dicatat. Menunggu Kasir.', 'ok');
-          muatUlang(k.no);
-          return true;
+          if (!(nominal > 0) || nominal > o.sisa) { K.toast('Nominal harus 1 sampai ' + K.rp(o.sisa) + '.', 'warn'); return false; }
+          K.ls.set('metodeCair', metode);
+          return { nominal, metode, tanggal: K.$('#c-tgl', el).value || K.hariIni(), catatan: K.$('#c-cat', el).value.trim() };
         }
       }],
       saatBuka: el => {
         K.$('#c-nom', el).addEventListener('input', e => { const v = K.angka(e.target.value); e.target.value = v ? K.rp(v, false) : ''; });
         K.on(el, 'click', '[data-m]', (e, b) => { metode = b.getAttribute('data-m'); K.$$('[data-m]', el).forEach(x => x.classList.toggle('on', x === b)); });
+        const skr = K.$('#c-skr', el);
+        if (skr) skr.addEventListener('change', () => { K.$('#c-isi', el).style.opacity = skr.checked ? '' : '.4'; K.$$('#c-isi input, #c-isi button', el).forEach(x => { x.disabled = !skr.checked; }); });
       }
     });
   };
 
-  K.serahkanDana = async function (d, idCair) {
-    const c = d.pencairan.find(x => x.id === idCair);
-    const foto = await K.ambilFotoBukti('Serahkan dana tahap ' + c.tahapKe, K.rp(c.nominal) + ' · ' + (c.metode === 'TUNAI' ? 'tunai: foto tanda terima' : 'transfer: foto/tangkapan bukti transfer'));
-    if (!foto) return;
-    const ok = await K.mintaPin('Konfirmasi serah dana', 'Tahap ' + c.tahapKe + ' sebesar <b>' + K.rp(c.nominal) + '</b> kepada ' + esc(d.kasbon.nmPem) + '.', pin => K.api('pencairan.serahkan', { id: idCair, pin, foto: { data: foto.data, mime: foto.mime } }, { tulis: true, timeout: 120000 }));
-    if (ok) { K.toast('Dana diserahkan. Status: ' + (K.STATUS[ok.statusKasbon] || [''])[0], 'ok'); muatUlang(d.kasbon.no); }
+  /** Formulir penyelesaian selisih (Keuangan menyetujui laporan / data lama). */
+  K.formSelisih = function (d, netto) {
+    let metode = 'TUNAI';
+    const nm = esc(d.kasbon.nmPem || d.kasbon.pem);
+    return K.modal({
+      judul: netto > 0 ? 'Pengembalian sisa kasbon' : 'Pembayaran kekurangan kasbon', ikon: 'sync_alt', sub: esc(d.kasbon.no),
+      isi: '<div class="mini" style="background:' + (netto > 0 ? 'var(--butter)' : 'var(--rose)') + ';margin-bottom:14px"><small>' + (netto > 0 ? nm + ' mengembalikan sisa ke Kasir' : 'Kasir membayar kekurangan kepada ' + nm) + '</small><b>' + K.rp(Math.abs(netto)) + '</b><span>' + esc(K.terbilang(Math.abs(netto))) + '</span></div>' +
+        '<div class="field"><label>Metode</label><div class="seg"><button type="button" data-m="TUNAI" class="on">' + ic('payments') + 'Tunai</button><button type="button" data-m="TRANSFER">' + ic('account_balance') + 'Transfer</button></div></div>' +
+        '<div class="grid g2"><div class="field"><label for="s-tgl">Tanggal</label><input id="s-tgl" type="date" value="' + K.hariIni() + '" max="' + K.hariIni() + '"></div><div class="field"><label for="s-cat">Catatan <span class="opt">opsional</span></label><input id="s-cat" maxlength="300"></div></div>' +
+        '<div class="note">' + ic('receipt_long') + '<div>Tanda terima selisih akan diterbitkan untuk ditandatangani basah oleh Kasir dan pengaju.</div></div>',
+      tombol: [{ teks: 'Batal', kelas: 'ghost', nilai: null }, { teks: 'Lanjut ke PIN', ikon: 'arrow_forward', aksi: (t, el) => ({ metode, tanggal: K.$('#s-tgl', el).value || K.hariIni(), catatan: K.$('#s-cat', el).value.trim() }) }],
+      saatBuka: el => K.on(el, 'click', '[data-m]', (e, b) => { metode = b.getAttribute('data-m'); K.$$('[data-m]', el).forEach(x => x.classList.toggle('on', x === b)); })
+    });
   };
 
+  /** Setelah dana cair / selisih selesai: tawarkan cetak tanda terima. */
+  K.tawarCetakTT = function (no, tt, nominal, jenis) {
+    if (!tt) return;
+    K.modal({
+      judul: 'Tanda terima siap dicetak', ikon: 'receipt_long', sub: '<span class="mono">' + esc(tt) + '</span> · ' + K.rp(nominal),
+      isi: '<p style="margin:0">Cetak <b>2 lembar</b> (untuk ' + (jenis === 'SISA' ? 'pengaju dan Kasir' : 'Kasir dan pengaju') + '). ' + (jenis === 'SISA' ? 'Pengaju menyerahkan sisa dana ke Kasir' : 'Kasir menyerahkan dana ke pengaju') + ', lalu keduanya menandatangani tanda terima. QR di tanda terima membuktikan nomor dan nominalnya terdaftar.</p>',
+      tombol: [{ teks: 'Nanti', kelas: 'ghost', nilai: null }, { teks: 'Cetak Tanda Terima', ikon: 'print', aksi: () => { K.ke('#/cetak/tt/' + encodeURIComponent(no) + '/' + encodeURIComponent(tt)); return true; } }]
+    });
+  };
+
+  /** Keuangan mencairkan tahap berikutnya (atau kasbon yang disetujui tanpa langsung dicairkan). */
+  K.catatPencairan = async function (k, d) {
+    const tercatat = d ? d.pencairan.filter(x => x.status !== 'BATAL').reduce((s, x) => s + x.nominal, 0) : (k.cair + (k.pend || 0));
+    const sisa = k.setuju - tercatat;
+    if (sisa <= 0) return K.toast('Seluruh nilai disetujui sudah dicairkan.', 'warn');
+    const isi = await K.formCair({ judul: tercatat ? 'Cairkan Tahap Berikutnya' : 'Cairkan Kasbon', sub: esc(k.no) + ' · ' + esc(k.nmPem || '') + ' · sisa ' + K.rp(sisa), sisa });
+    if (!isi) return;
+    const ok = await K.mintaPin('Cairkan dana', 'Cairkan <b>' + K.rp(isi.nominal) + '</b> (' + (isi.metode === 'TUNAI' ? 'tunai' : 'transfer') + ') untuk ' + esc(k.no) + '.', pin => K.api('pencairan.catat', Object.assign({ no: k.no, pin }, isi), { tulis: true }));
+    if (ok) {
+      K.toast('Tahap ' + ok.tahapKe + ' dicairkan ' + K.rp(ok.nominal) + '.', 'ok');
+      muatUlang(k.no);
+      K.tawarCetakTT(k.no, ok.noTandaTerima, ok.nominal, 'CAIR');
+    }
+  };
+
+  /** (Data lama v1.0) Tahap DICATAT yang belum diserahkan Kasir: dituntaskan dengan PIN, menerbitkan tanda terima. */
+  K.serahkanDana = async function (d, idCair) {
+    const c = d.pencairan.find(x => x.id === idCair);
+    const ok = await K.mintaPin('Tuntaskan pencairan', 'Tahap ' + c.tahapKe + ' sebesar <b>' + K.rp(c.nominal) + '</b> untuk ' + esc(d.kasbon.nmPem) + ' dicatat cair dan tanda terimanya diterbitkan.', pin => K.api('pencairan.serahkan', { id: idCair, pin }, { tulis: true }));
+    if (ok) { K.toast('Pencairan dituntaskan. Status: ' + (K.STATUS[ok.statusKasbon] || [''])[0], 'ok'); muatUlang(d.kasbon.no); K.tawarCetakTT(d.kasbon.no, ok.noTandaTerima, c.nominal, 'CAIR'); }
+  };
+
+  /** (Data lama v1.0) Laporan menunggu Kasir: diselesaikan Keuangan/Kasir, menerbitkan tanda terima selisih. */
   K.selesaikanSelisih = async function (d) {
     const L = d.laporan;
-    const foto = await K.ambilFotoBukti(L.netto > 0 ? 'Terima pengembalian sisa' : 'Bayar kekurangan', K.rp(Math.abs(L.netto)) + ' · foto bukti serah terima / transfer');
-    if (!foto) return;
-    const catatan = await mintaCatatan('Catatan penyelesaian', 'Catatan (opsional)', false);
-    if (catatan === null) return;
-    const ok = await K.mintaPin('Selesaikan selisih', (L.netto > 0 ? 'Terima ' : 'Bayar ') + '<b>' + K.rp(Math.abs(L.netto)) + '</b>.', pin => K.api('laporan.selesaikan', { noLaporan: L.no, pin, foto: { data: foto.data, mime: foto.mime }, catatan }, { tulis: true, timeout: 120000 }));
-    if (ok) { K.toast('Kasbon selesai.', 'ok'); muatUlang(d.kasbon.no); }
+    const isi = await K.formSelisih(d, L.netto);
+    if (!isi) return;
+    const ok = await K.mintaPin('Selesaikan selisih', (L.netto > 0 ? 'Pengembalian sisa ' : 'Pembayaran kekurangan ') + '<b>' + K.rp(Math.abs(L.netto)) + '</b>.', pin => K.api('laporan.selesaikan', Object.assign({ noLaporan: L.no, pin }, isi), { tulis: true }));
+    if (ok) { K.toast('Kasbon selesai.', 'ok'); muatUlang(d.kasbon.no); K.tawarCetakTT(d.kasbon.no, ok.noTandaTerima, ok.nominal, ok.jenis === 'PENGEMBALIAN_SISA' ? 'SISA' : 'KURANG'); }
   };
 
   /* ======================= QR ======================= */
@@ -639,30 +713,40 @@
     });
   }, { hidup: true });
 
+  const JENIS_TT = { CAIR: ['Pencairan', 'c-penuh', 'payments'], SISA: ['Pengembalian sisa', 'c-tunggu', 'keyboard_return'], KURANG: ['Kekurangan bayar', 'c-lapor', 'add_card'] };
+  let cariTT = '', semuaTT = false;
   K.rute('pencairan', function () {
     const semua = K.kasbonTerlihat();
-    const keu = K.punya('KEUANGAN'), kasir = K.punya('KASIR');
-    const siapCair = semua.filter(k => ['DISETUJUI', 'CAIR_SEBAGIAN'].indexOf(k.status) > -1 && K.punya('KEUANGAN', k.pt));
-    const siapSerah = semua.filter(k => k.pend > 0 && K.punya('KASIR', k.pt));
-    const selisih = semua.filter(k => k.lap && k.lap.st === 'MENUNGGU_KASIR' && K.punya('KASIR', k.pt));
-    const kartu = (k, tombol) => '<div class="entry"><span class="tile butter" style="width:44px;height:44px;border-radius:14px;display:grid;place-items:center">' + ic('payments') + '</span><div class="t"><b class="mono">' + esc(k.no) + '</b><small>' + esc(k.pek) + ' · ' + esc(k.nmPem) + '</small><div class="bar" style="margin-top:6px;max-width:260px"><i style="width:' + (k.setuju ? Math.round(k.cair / k.setuju * 100) : 0) + '%"></i></div><small>Dicairkan ' + K.rp(k.cair) + ' dari ' + K.rp(k.setuju) + '</small></div>' + tombol + '</div>';
+    const keu = K.punya('KEUANGAN');
+    const siapCair = semua.filter(k => ['DISETUJUI', 'CAIR_SEBAGIAN'].indexOf(k.status) > -1 && K.punya('KEUANGAN', k.pt) && k.setuju - k.cair - k.pend > 0);
+    const menungguKeu = semua.filter(k => k.status === 'MENUNGGU_KEUANGAN' && K.punya('KEUANGAN', k.pt) && (k.pem !== K.s.email || K.isSuper()));
+    const lama = semua.filter(k => (k.pend > 0 || (k.lap && k.lap.st === 'MENUNGGU_KASIR')) && (K.punya('KEUANGAN', k.pt) || K.punya('KASIR', k.pt)));
+    const daftarTT = ((K.s.snap && K.s.snap.tt) || []).filter(x => K.ix.kasbon[x[1]] && (!K.s.pt || K.ix.kasbon[x[1]].pt === K.s.pt))
+      .sort((a, b) => (b[4] || '').localeCompare(a[4] || '') || b[0].localeCompare(a[0]));
+    const kartu = (k, tombol) => '<div class="entry tt-row"><span class="tile butter" style="width:44px;height:44px;border-radius:14px;display:grid;place-items:center">' + ic('payments') + '</span><div class="t"><b class="mono">' + esc(k.no) + '</b><small>' + esc(k.pek) + ' · ' + esc(k.nmPem) + '</small><div class="bar" style="margin-top:6px;max-width:260px"><i style="width:' + (k.setuju ? Math.round(k.cair / k.setuju * 100) : 0) + '%"></i></div><small>Dicairkan ' + K.rp(k.cair) + ' dari ' + K.rp(k.setuju) + '</small></div>' + tombol + '</div>';
+    const barisTT = x => {
+      const k = K.ix.kasbon[x[1]] || {}, j = JENIS_TT[x[2]] || JENIS_TT.CAIR, batal = x[7] === 'BATAL';
+      return '<div class="entry tt-row' + (batal ? ' muted' : '') + '"><span class="tile ' + (batal ? 'rose' : x[2] === 'CAIR' ? 'mint' : 'butter') + '" style="width:40px;height:40px;border-radius:12px;display:grid;place-items:center">' + ic(batal ? 'close' : j[2]) + '</span><div class="t"><b class="mono">' + esc(x[0]) + '</b><small>' + esc(k.nmPem || '') + ' · ' + esc(x[1]) + '</small><small><span class="chip ' + (batal ? 'c-tolak' : j[1]) + '">' + (batal ? 'Dibatalkan' : esc(j[0]) + (x[2] === 'CAIR' ? ' tahap ' + esc(x[6]) : '')) + '</span> ' + esc(K.tgl(x[4])) + ' · ' + esc(x[5] === 'TRANSFER' ? 'Transfer' : 'Tunai') + '</small></div><b class="num" style="' + (batal ? 'text-decoration:line-through' : '') + '">' + K.rp(x[3]) + '</b><a class="btn sm ' + (batal ? 'ghost' : 'soft') + '" href="#/cetak/tt/' + encodeURIComponent(x[1]) + '/' + encodeURIComponent(x[0]) + '">' + ic('print') + 'Cetak</a></div>';
+    };
+    const isiTT = () => {
+      const q = cariTT.trim().toLowerCase();
+      const cocok = daftarTT.filter(x => !q || (x[0] + ' ' + x[1] + ' ' + ((K.ix.kasbon[x[1]] || {}).nmPem || '')).toLowerCase().indexOf(q) > -1);
+      const tampil = semuaTT || q ? cocok : cocok.slice(0, 20);
+      return (tampil.length ? '<div class="list">' + tampil.map(barisTT).join('') + '</div>' : K.kosong(q ? 'Tidak ditemukan' : 'Belum ada tanda terima', q ? 'Coba nomor tanda terima, nomor kasbon, atau nama pengaju.' : 'Tanda terima terbit otomatis saat Keuangan mencairkan dana atau menyelesaikan selisih.')) +
+        (!semuaTT && !q && cocok.length > tampil.length ? '<button class="btn sm ghost" type="button" data-semua-tt style="margin-top:12px">Tampilkan semua (' + cocok.length + ')</button>' : '');
+    };
     K.pasang({
       judul: 'Pencairan', kembali: '#/',
-      html: '<div class="page-h"><div><div class="crumb"><a href="#/">Dashboard</a>' + ic('chevron_right') + 'Pencairan</div><h1>Pencairan &amp; Penyelesaian</h1><p>Keuangan mencatat tahap pencairan, Kasir menyerahkan dana dan menyelesaikan selisih.</p></div></div>' +
-        (keu ? '<div class="card"><div class="card-h"><div><h2>Siap dicairkan <span class="chip c-tunggu">' + siapCair.length + '</span></h2><p>Kasbon disetujui dengan sisa yang belum dicatat.</p></div></div><div class="list">' + (siapCair.length ? siapCair.map(k => kartu(k, k.setuju - k.cair - k.pend > 0 ? '<button class="btn sm" type="button" data-cair="' + esc(k.no) + '">' + ic('add') + 'Catat ' + K.rpS(k.setuju - k.cair - k.pend) + '</button>' : '<span class="chip c-tunggu">Menunggu Kasir</span>')).join('') : K.kosong('Tidak ada antrean', 'Belum ada kasbon yang menunggu pencairan.')) + '</div></div>' : '') +
-        (kasir ? '<div class="card"><div class="card-h"><div><h2>Menunggu diserahkan <span class="chip c-tunggu">' + siapSerah.length + '</span></h2><p>Tahap yang sudah dicatat Keuangan.</p></div></div><div class="list">' + (siapSerah.length ? siapSerah.map(k => kartu(k, '<button class="btn sm mint" type="button" data-serah-no="' + esc(k.no) + '">' + ic('handshake') + 'Serahkan ' + K.rpS(k.pend) + '</button>')).join('') : K.kosong('Tidak ada antrean', 'Semua dana sudah diserahkan.')) + '</div></div>' +
-          '<div class="card"><div class="card-h"><div><h2>Penyelesaian selisih <span class="chip c-tunggu">' + selisih.length + '</span></h2><p>Pengembalian sisa atau kekurangan bayar setelah laporan disetujui Keuangan.</p></div></div><div class="list">' + (selisih.length ? selisih.map(k => kartu(k, '<a class="btn sm" href="' + K.urlKasbon(k.no) + '">' + ic('sync_alt') + (k.lap.netto > 0 ? 'Terima ' : 'Bayar ') + K.rpS(Math.abs(k.lap.netto)) + '</a>')).join('') : K.kosong('Tidak ada selisih', 'Belum ada laporan yang perlu diselesaikan.')) + '</div></div>' : ''),
+      html: '<div class="page-h"><div><div class="crumb"><a href="#/">Dashboard</a>' + ic('chevron_right') + 'Pencairan</div><h1>Pencairan &amp; Tanda Terima</h1><p>' + (keu ? 'Persetujuan Keuangan langsung mencairkan dana. ' : '') + 'Cetak tanda terima, serahkan uang, lalu Kasir dan pengaju menandatanganinya.</p></div></div>' +
+        (keu && menungguKeu.length ? '<div class="note warn">' + ic('approval') + '<div style="flex:1"><b>' + menungguKeu.length + ' kasbon menunggu persetujuan Keuangan</b>Persetujuan Anda sekaligus mencairkan dana dan menerbitkan tanda terima.</div><a class="btn sm" href="#/persetujuan">Buka</a></div>' : '') +
+        (keu ? '<div class="card"><div class="card-h"><div><h2>Siap dicairkan <span class="chip c-tunggu">' + siapCair.length + '</span></h2><p>Sudah disetujui, masih ada sisa yang belum dicairkan (pencairan bertahap).</p></div></div><div class="list">' + (siapCair.length ? siapCair.map(k => kartu(k, '<button class="btn sm" type="button" data-cair="' + esc(k.no) + '">' + ic('payments') + 'Cairkan ' + K.rpS(k.setuju - k.cair - k.pend) + '</button>')).join('') : K.kosong('Tidak ada antrean', 'Semua kasbon yang disetujui sudah dicairkan penuh.')) + '</div></div>' : '') +
+        (lama.length ? '<div class="card"><div class="card-h"><div><h2>Data lama menunggu dituntaskan <span class="chip c-tunggu">' + lama.length + '</span></h2><p>Dari alur sebelumnya (menunggu Kasir). Buka lalu tuntaskan agar tanda terimanya terbit.</p></div></div><div class="list">' + lama.map(k => kartu(k, '<a class="btn sm" href="' + K.urlKasbon(k.no) + '">' + ic('task_alt') + (k.pend > 0 ? 'Tuntaskan ' + K.rpS(k.pend) : 'Selesaikan selisih') + '</a>')).join('') + '</div></div>' : '') +
+        '<div class="card"><div class="card-h"><div><h2>Tanda terima <span class="chip">' + daftarTT.length + '</span></h2><p>Cetak 2 lembar: untuk Kasir dan untuk pengaju.</p></div><div class="field" style="margin:0;min-width:220px;flex:1;max-width:340px"><input id="tt-cari" type="search" placeholder="Cari nomor / kasbon / nama" value="' + esc(cariTT) + '"></div></div><div id="tt-isi">' + isiTT() + '</div></div>',
       init: el => {
         K.on(el, 'click', '[data-cair]', (e, t) => { const k = K.ix.kasbon[t.getAttribute('data-cair')]; K.catatPencairan(k, null); });
-        K.on(el, 'click', '[data-serah-no]', async (e, t) => {
-          const no = t.getAttribute('data-serah-no');
-          try {
-            const d = await K.sibuk(t, () => K.ambilDetail(no, true));
-            const tahap = d.pencairan.filter(c => c.status === 'DICATAT');
-            if (!tahap.length) return K.toast('Tidak ada tahap yang menunggu.', 'warn');
-            K.serahkanDana(d, tahap[0].id);
-          } catch (er) { K.galat(er); }
-        });
+        const segar = () => { K.$('#tt-isi', el).innerHTML = isiTT(); };
+        K.$('#tt-cari', el).addEventListener('input', K.debounce(e => { cariTT = e.target.value; segar(); }, 200));
+        K.on(el, 'click', '[data-semua-tt]', () => { semuaTT = true; segar(); });
       }
     });
   }, { hidup: true });

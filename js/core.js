@@ -7,7 +7,7 @@
   'use strict';
   const K = window.K = {};
   const CFG = K.CFG = window.APP_CONFIG || {};
-  K.VERSI = '1.0.2';
+  K.VERSI = '1.1.0';
 
   /* ---------- util ---------- */
   K.esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -71,7 +71,7 @@
     DITOLAK: ['Ditolak', 'c-tolak'], DIBATALKAN: ['Dibatalkan', 'c-draf'], DISETUJUI: ['Disetujui', 'c-setuju'], CAIR_SEBAGIAN: ['Cair Sebagian', 'c-sebagian'],
     CAIR_PENUH: ['Cair Penuh', 'c-penuh'], DILAPORKAN: ['Laporan Dikirim', 'c-lapor'], PENYELESAIAN: ['Penyelesaian Selisih', 'c-lapor'], SELESAI: ['Selesai', 'c-selesai']
   };
-  K.STATUS_LAP = { MENUNGGU_KABAG: ['Laporan: Kabag', 'c-tunggu'], MENUNGGU_CC: ['Laporan: Cost Control', 'c-tunggu'], MENUNGGU_KEUANGAN: ['Laporan: Keuangan', 'c-tunggu'], MENUNGGU_KASIR: ['Laporan: Kasir', 'c-tunggu'], REVISI: ['Laporan Revisi', 'c-revisi'], SELESAI: ['Laporan Selesai', 'c-selesai'] };
+  K.STATUS_LAP = { MENUNGGU_KABAG: ['Laporan: Kabag', 'c-tunggu'], MENUNGGU_CC: ['Laporan: Cost Control', 'c-tunggu'], MENUNGGU_KEUANGAN: ['Laporan: Keuangan', 'c-tunggu'], MENUNGGU_KASIR: ['Laporan: Selisih (lama)', 'c-tunggu'], REVISI: ['Laporan Revisi', 'c-revisi'], SELESAI: ['Laporan Selesai', 'c-selesai'] };
   K.chip = st => { const x = K.STATUS[st] || [st, '']; return '<span class="chip ' + x[1] + '">' + K.esc(x[0]) + '</span>'; };
   K.chipLap = st => { const x = K.STATUS_LAP[st] || [st, '']; return '<span class="chip ' + x[1] + '">' + K.esc(x[0]) + '</span>'; };
   K.ALASAN_NK = { PENJUAL_TANPA_NOTA: 'Penjual tidak menyediakan nota', NOTA_HILANG: 'Nota hilang', NOTA_RUSAK: 'Nota rusak / tidak terbaca', LAINNYA: 'Lainnya' };
@@ -241,11 +241,12 @@
     ((K.s.snap && K.s.snap.kasbon) || []).forEach(k => {
       const milik = k.pem === email;
       const peran = K.tahapPeran[k.status];
-      if (peran && peran !== 'KASIR' && K.punya(peran, k.pt) && (!milik || K.isSuper())) out.push({ k, jenis: 'setuju', judul: 'Persetujuan ' + K.PERAN_NAMA[peran], batas: k.tgl, prio: 1 });
+      if (peran && peran !== 'KASIR' && K.punya(peran, k.pt) && (!milik || K.isSuper())) out.push({ k, jenis: 'setuju', judul: peran === 'KEUANGAN' ? 'Setujui & cairkan (Keuangan)' : 'Persetujuan ' + K.PERAN_NAMA[peran], batas: k.tgl, prio: 1 });
       if (k.lap && ['MENUNGGU_KABAG', 'MENUNGGU_CC', 'MENUNGGU_KEUANGAN'].indexOf(k.lap.st) > -1 && K.punya(K.tahapPeran[k.lap.st], k.pt) && (!milik || K.isSuper())) out.push({ k, jenis: 'laporan', judul: 'Periksa laporan realisasi (' + K.PERAN_NAMA[K.tahapPeran[k.lap.st]] + ')', prio: 1 });
-      if (['DISETUJUI', 'CAIR_SEBAGIAN'].indexOf(k.status) > -1 && K.punya('KEUANGAN', k.pt) && k.setuju - k.cair - k.pend > 0) out.push({ k, jenis: 'cair', judul: 'Catat pencairan ' + K.rpS(k.setuju - k.cair - k.pend), prio: 2 });
-      if (k.pend > 0 && K.punya('KASIR', k.pt)) out.push({ k, jenis: 'serah', judul: 'Serahkan dana ' + K.rpS(k.pend), prio: 1 });
-      if (k.lap && k.lap.st === 'MENUNGGU_KASIR' && K.punya('KASIR', k.pt)) out.push({ k, jenis: 'selesai', judul: (k.lap.netto > 0 ? 'Terima pengembalian ' : 'Bayar kekurangan ') + K.rpS(Math.abs(k.lap.netto)), prio: 1 });
+      // v1.1: alur berakhir di Keuangan; Kasir tidak punya antrean di aplikasi (menandatangani tanda terima di kertas)
+      if (['DISETUJUI', 'CAIR_SEBAGIAN'].indexOf(k.status) > -1 && K.punya('KEUANGAN', k.pt) && k.setuju - k.cair - k.pend > 0) out.push({ k, jenis: 'cair', judul: (k.cair ? 'Cairkan tahap berikutnya ' : 'Cairkan ') + K.rpS(k.setuju - k.cair - k.pend), prio: 2 });
+      if (k.pend > 0 && K.punya('KEUANGAN', k.pt)) out.push({ k, jenis: 'serah', judul: 'Tuntaskan pencairan lama ' + K.rpS(k.pend), prio: 1 });
+      if (k.lap && k.lap.st === 'MENUNGGU_KASIR' && K.punya('KEUANGAN', k.pt)) out.push({ k, jenis: 'selesai', judul: 'Selesaikan selisih lama ' + K.rpS(Math.abs(k.lap.netto)), prio: 1 });
       if (milik && k.status === 'REVISI') out.push({ k, jenis: 'revisi', judul: 'Perbaiki pengajuan yang dikembalikan', prio: 1 });
       if (milik && ['CAIR_SEBAGIAN', 'CAIR_PENUH'].indexOf(k.status) > -1) {
         const sisa = K.selisihHari(K.hariIni(), k.tempo || K.hariIni());
@@ -287,7 +288,13 @@
     document.body.style.overflow = 'hidden';
     let selesai;
     const janji = new Promise(r => { selesai = r; });
-    const tutup = nilai => { lapis.remove(); if (!K.$('.layer')) document.body.style.overflow = ''; document.removeEventListener('keydown', esc); selesai(nilai); };
+    const tutup = nilai => {
+      lapis.remove(); document.removeEventListener('keydown', esc); selesai(nilai);
+      if (!K.$('.layer')) {
+        document.body.style.overflow = '';
+        if (K._dataTertunda) { K._dataTertunda = false; setTimeout(() => { if (!K.$('.layer')) K.siarkan('data'); else K._dataTertunda = true; }, 0); }
+      }
+    };
     const esc = e => { if (e.key === 'Escape' && !o.wajib) tutup(null); };
     document.addEventListener('keydown', esc);
     K.$('[data-x]', kotak).onclick = () => tutup(null);

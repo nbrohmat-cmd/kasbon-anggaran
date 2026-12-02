@@ -2,6 +2,7 @@
    KASBON ANGGARAN PROYEK — cetak.js
    Cetak A4 formal (bukan gaya pastel): form KASBON ANGGARAN pengajuan & realisasi dengan 6 kotak TTD QR
    urut kertas perusahaan, lampiran rincian analisa, rekap bukti & foto per akun, slip Nota Kontan Pengganti (½ A4),
+   TANDA TERIMA kasbon (½ A4 × 2 lembar: Kasir & pengaju, TTD basah + QR Keuangan),
    laporan (A4 landscape) dan evaluasi anggaran. "Simpan PDF" memakai dialog cetak peramban.
    ========================================================================= */
 (function () {
@@ -61,6 +62,7 @@
       let isi;
       if (t) isi = K.qrSvg(K.urlVerifikasi(t)) + '<div class="nm">' + esc(t.nama || '') + '</div>' + (t.atasNama ? '<div class="na">a.n. ' + esc(K.PERAN_NAMA[t.atasNama]) + '</div>' : '') + '<div>' + esc(K.tglJam(t.waktu)) + '</div><div style="font-family:monospace;font-size:7.5px">' + esc(t.id) + '</div>';
       else if (ket && ket[b.peran]) isi = '<div class="na" style="padding:0 4px">' + esc(ket[b.peran]) + '</div>';
+      else if (b.peran === 'KASIR') isi = '<div style="flex:1"></div><div class="na" style="font-size:7.5px">tanda tangan basah</div>';
       else isi = '<div class="na">Belum ditandatangani</div>';
       return '<div><div class="h">' + b.h + '</div><div class="b">' + isi + '</div><div class="f2">' + b.f + '</div></div>';
     }).join('') + '</div>';
@@ -175,6 +177,44 @@
     pasangCetak({
       judul: 'Nota Kontan Pengganti ' + k.no, kembali: K.urlKasbon(k.no), namaBerkas: 'Nota Kontan ' + k.no.replace(/\//g, '-'),
       html: '<div class="paper">' + (nk.length ? nk.map(slip).join('') : '<p>Kasbon ini tidak memiliki nota kontan pengganti.</p>') + '</div>'
+    });
+  }));
+
+  /* ======================= TANDA TERIMA (½ A4, 2 lembar) ======================= */
+  const JUDUL_TT = { CAIR: 'TANDA TERIMA PENCAIRAN KASBON', SISA: 'TANDA TERIMA PENGEMBALIAN SISA KASBON', KURANG: 'TANDA TERIMA PEMBAYARAN KEKURANGAN KASBON' };
+  K.rute('cetak/tt/:no/:tt', p => muatDetail(p.no, d => {
+    const k = d.kasbon, noTT = p.tt;
+    const c = d.pencairan.find(x => x.noTT === noTT);
+    const s = c ? null : d.penyelesaian.find(x => x.noTT === noTT);
+    if (!c && !s) return pasangCetak({ judul: 'Tanda terima tidak ditemukan', kembali: K.urlKasbon(k.no), html: '<div class="paper"><p>Tanda terima ' + esc(noTT) + ' tidak ada pada kasbon ' + esc(k.no) + '.</p></div>' });
+    const jenis = c ? 'CAIR' : s.jenis === 'PENGEMBALIAN_SISA' ? 'SISA' : 'KURANG';
+    const x = c || s;
+    const t = (d.tandaTerima || {})[noTT];
+    const batal = c && c.status === 'BATAL';
+    const pt = d.perusahaan.nama || k.pt;
+    const kasir = 'Kasir ' + pt, pengaju = k.nmPem || k.pem;
+    const dari = jenis === 'SISA' ? pengaju : kasir, kepada = jenis === 'SISA' ? kasir : pengaju;
+    const untuk = jenis === 'CAIR' ? 'Pencairan kasbon tahap ke-' + c.tahapKe + (c.nominal < k.setuju ? ' (nilai disetujui ' + K.rp(k.setuju) + ')' : '')
+      : jenis === 'SISA' ? 'Pengembalian sisa dana kasbon (laporan ' + (s.noLaporan || '-') + ')' : 'Pembayaran kekurangan dana kasbon (laporan ' + (s.noLaporan || '-') + ')';
+    const baris = [['No. Tanda Terima', noTT], ['Tanggal', K.tgl(x.tanggal)], ['Telah terima dari', dari], ['Diterima oleh', kepada], ['Terbilang', K.terbilang(x.nominal)], ['Untuk', untuk], ['No. Kasbon', k.no], [k.prj ? 'Proyek / pekerjaan' : 'Kegiatan', (k.prj ? k.prj + ' — ' : '') + k.pek], ['Metode', (x.metode || 'TUNAI') === 'TRANSFER' ? 'Transfer' : 'Tunai'] ].concat(x.catatan ? [['Catatan', x.catatan]] : []);
+    const kotakBasah = (h, nama, f) => '<div><div class="h">' + h + '</div><div class="b"><div style="flex:1;min-height:20mm"></div><div class="nm">( ' + (nama ? esc(nama) : '<span style="display:inline-block;width:34mm"></span>') + ' )</div></div><div class="f2">' + f + '</div></div>';
+    const qrKeu = '<div><div class="h">Disetujui &amp; dicairkan</div><div class="b">' + (t ? K.qrSvg(K.urlVerifikasi(t)) + '<div class="nm">' + esc(t.nama || '') + '</div>' + (t.atasNama ? '<div class="na">a.n. ' + esc(K.PERAN_NAMA[t.atasNama]) + '</div>' : '') + '<div>' + esc(K.tglJam(t.waktu)) + '</div>' : '<div class="na">QR tidak tersedia</div>') + '</div><div class="f2">' + esc(K.PERAN_NAMA[t ? t.peran : 'KEUANGAN']) + ' (TTD QR)</div></div>';
+    const ttd = jenis === 'SISA'
+      ? kotakBasah('Yang menyerahkan', pengaju, 'Pengaju kasbon') + kotakBasah('Yang menerima', '', 'Kasir') + qrKeu
+      : kotakBasah('Yang menyerahkan', '', 'Kasir') + kotakBasah('Yang menerima', pengaju, 'Pengaju kasbon') + qrKeu;
+    const lembar = (ket) => '<div class="slip tt' + (batal ? ' batal' : '') + '">' + kop(d.perusahaan) +
+      '<div class="tt-h"><h2>' + JUDUL_TT[jenis] + '</h2><span class="tt-lb">' + esc(ket) + '</span></div>' +
+      '<div class="tt-g"><table class="hdr"><tbody>' + baris.map(r => '<tr><td class="k" style="width:32mm">' + esc(r[0]) + '</td><td class="s">:</td><td>' + esc(r[1]) + '</td></tr>').join('') + '</tbody></table>' +
+      '<div class="tt-rp"><small>Uang sejumlah</small><b>Rp ' + rpP(x.nominal) + '</b></div></div>' +
+      '<div class="ttd" style="grid-template-columns:repeat(3,1fr)">' + ttd + '</div>' +
+      '<div class="foot">Sah bila ditandatangani basah oleh kedua pihak saat uang diserahkan. Pindai QR untuk memastikan nomor dan nominal tanda terima ini terdaftar' + (t ? ' (ID ' + esc(t.id) + ')' : '') + '. Dicetak ' + esc(new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })) + '.</div>' +
+      (batal ? '<div class="tt-batal">DIBATALKAN</div>' : '') + '</div>';
+    pasangCetak({
+      judul: 'Tanda Terima ' + noTT, kembali: K.urlKasbon(k.no), namaBerkas: 'Tanda Terima ' + noTT.replace(/\//g, '-'),
+      ket: batal ? 'Tanda terima ini sudah DIBATALKAN Keuangan.' : 'Satu halaman A4 = 2 lembar. Gunting di garis putus-putus.',
+      opsi: '<label class="row nowrap small bold" style="gap:6px"><input type="checkbox" id="ck-dua" checked> 2 lembar</label>',
+      html: '<div class="paper">' + lembar(jenis === 'SISA' ? 'Lembar 1 · untuk Kasir' : 'Lembar 1 · arsip Kasir') + '<div id="lembar2">' + lembar(jenis === 'SISA' ? 'Lembar 2 · untuk pengaju' : 'Lembar 2 · untuk pengaju') + '</div></div>',
+      init: el => { K.$('#ck-dua').addEventListener('change', e => { K.$('#lembar2', el).hidden = !e.target.checked; }); }
     });
   }));
 
