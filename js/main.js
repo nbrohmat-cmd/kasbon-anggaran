@@ -72,7 +72,10 @@
   setInterval(() => { if (siap && K.s.token && document.visibilityState === 'visible' && navigator.onLine) K.segarkanBila(90); }, 30000);
 
   /* ---------- PWA ---------- */
-  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); K.s.pasangPrompt = e; });
+  // tawaran pasang bawaan Chrome ditahan, diganti tombol/banner "Pasang Aplikasi" milik aplikasi (lihat K.pasangApp)
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); K.s.pasangPrompt = e; K.siarkan('pasang'); });
+  window.addEventListener('appinstalled', () => { K.s.pasangPrompt = null; const b = K.$('#banner-pasang'); if (b) b.remove(); K.toast('Kasbon sudah terpasang di layar utama.', 'ok'); K.siarkan('pasang'); });
+  K.dengar('pasang', () => K.perbaruiShell());
   {
     if ('serviceWorker' in navigator && window.isSecureContext && !/[?&]nosw\b/.test(location.search)) {
       window.addEventListener('load', () => {

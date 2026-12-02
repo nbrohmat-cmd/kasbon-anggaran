@@ -71,6 +71,42 @@
   K.WARNA_KEL = ['#7C6EF2', '#F5B83D', '#F05A86', '#2FBF83', '#4F8CF7', '#F472B6', '#8E7CF0', '#14B8A6'];
   K.NAMA_KEL = { '5100.000': 'Material & Upah', '6200.000': 'Sarana', '6300.000': 'Operasional', '6400.000': 'Perbaikan', '6500.000': 'Gaji & Upah', '6600.000': 'Jaminan', '6700.000': 'Lain-lain' };
 
+  /* ---------- pasang aplikasi (PWA) ---------- */
+  K.terpasang = () => (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  K.diIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  K.diHP = () => K.diIOS() || /android/i.test(navigator.userAgent);
+  /** Peramban dalam aplikasi lain (WhatsApp, Instagram, Facebook, WebView) tidak bisa memasang PWA. */
+  K.diDalamAplikasi = () => /; wv\)|FBAN|FBAV|Instagram|Line\/|WhatsApp/i.test(navigator.userAgent);
+  K.pasangApp = async function () {
+    const pr = K.s.pasangPrompt;
+    if (pr) {
+      K.s.pasangPrompt = null;
+      try { pr.prompt(); const c = await pr.userChoice; if (c && c.outcome === 'accepted') K.toast('Aplikasi sedang dipasang di perangkat Anda.', 'ok'); } catch (e) { /* abaikan */ }
+      K.siarkan('pasang');
+      return;
+    }
+    const langkah = K.diDalamAplikasi()
+      ? '<div class="note warn">' + ic('open_in_browser') + '<div><b>Buka di Chrome atau Safari dulu</b>Halaman ini terbuka di dalam aplikasi lain (mis. WhatsApp), yang tidak bisa memasang aplikasi. Ketuk menu ' + ic('more_vert') + ' lalu pilih <b style="display:inline">Buka di Chrome</b> (iPhone: <b style="display:inline">Buka di Safari</b>), kemudian ulangi.</div></div>'
+      : K.diIOS()
+        ? '<ol style="margin:0;padding-left:20px;display:grid;gap:8px"><li>Pastikan halaman ini dibuka di <b>Safari</b>.</li><li>Ketuk tombol <b>Bagikan</b> ' + ic('ios_share') + ' di bilah bawah.</li><li>Gulir lalu pilih <b>Tambahkan ke Layar Utama</b> ' + ic('add_to_home_screen') + '.</li><li>Ketuk <b>Tambah</b>. Ikon Kasbon muncul di layar utama.</li></ol>'
+        : K.diHP()
+          ? '<ol style="margin:0;padding-left:20px;display:grid;gap:8px"><li>Ketuk menu ' + ic('more_vert') + ' di kanan atas Chrome.</li><li>Pilih <b>Instal aplikasi</b> atau <b>Tambahkan ke layar utama</b>.</li><li>Ketuk <b>Instal</b>. Ikon Kasbon muncul di layar utama dan terbuka layar penuh.</li></ol>'
+          : '<ol style="margin:0;padding-left:20px;display:grid;gap:8px"><li>Di Chrome atau Edge, klik ikon ' + ic('install_desktop') + ' di ujung kanan kolom alamat.</li><li>Bila tidak ada: menu ' + ic('more_vert') + ' → <b>Transmisikan, simpan, dan bagikan</b> → <b>Instal halaman sebagai aplikasi</b>.</li><li>Klik <b>Instal</b>.</li></ol>';
+    K.modal({ judul: 'Pasang di layar utama', ikon: 'install_mobile', sub: 'Buka lebih cepat, layar penuh, dan tetap bisa mencatat nota tanpa sinyal.', isi: langkah, tombol: [{ teks: 'Mengerti', nilai: true }] });
+  };
+  /** Banner ajakan pasang (HP) di dashboard; bisa ditutup 14 hari. */
+  K.bannerPasang = function () {
+    if (K.terpasang() || !K.diHP()) return '';
+    const tutup = K.ls.get('pasang-tutup', '');
+    if (tutup && tutup > K.hariIni()) return '';
+    return '<section class="banner pasang-hp only-m" id="banner-pasang"><div class="art">' + ic('install_mobile') + '</div><div class="txt"><b>Pasang Kasbon di HP</b><p>Buka dari layar utama, layar penuh, dan nota tetap tersimpan walau tanpa sinyal.</p></div>' +
+      '<div class="row nowrap" style="width:100%"><button class="btn" type="button" data-pasang style="flex:1;justify-content:center">' + ic('download') + 'Pasang Aplikasi</button><button class="btn ghost" type="button" data-pasang-tutup aria-label="Tutup">' + ic('close') + '</button></div></section>';
+  };
+  document.addEventListener('click', e => {
+    if (e.target.closest('[data-pasang]')) { e.preventDefault(); K.pasangApp(); }
+    if (e.target.closest('[data-pasang-tutup]')) { K.ls.set('pasang-tutup', K.tambahHari(K.hariIni(), 14)); const b = K.$('#banner-pasang'); if (b) b.remove(); }
+  });
+
   /* ---------- navigasi ---------- */
   const pantau = () => K.punyaSalah(['KABAG', 'COST_CONTROL', 'DIRUT', 'KEUANGAN', 'KASIR']);
   const bolehKasbon = () => pantau() || K.akses().some(a => a.peran === 'PELAKSANA');
@@ -100,7 +136,7 @@
       '<nav class="nav" id="nav"></nav><div id="side-card"></div></aside>' +
       '<div class="main"><header class="top"><label class="pt-pick" title="Saring perusahaan">' + ic('apartment') + '<select id="pt-pick" aria-label="Pilih perusahaan"></select></label>' +
       '<form class="search" id="cari" role="search">' + ic('search') + '<input id="cari-q" placeholder="Cari no. kasbon, proyek, pemohon…" autocomplete="off"></form><div class="sp"></div>' +
-      '<span id="net-ind"></span><a class="icon-btn" href="#/tindakan" title="Tindakan saya" aria-label="Tindakan saya">' + ic('notifications') + '<span class="dot" id="bell-n" hidden></span></a>' +
+      '<span id="net-ind"></span><button class="icon-btn" type="button" id="btn-pasang" data-pasang title="Pasang aplikasi" aria-label="Pasang aplikasi" hidden>' + ic('install_desktop') + '</button><a class="icon-btn" href="#/tindakan" title="Tindakan saya" aria-label="Tindakan saya">' + ic('notifications') + '<span class="dot" id="bell-n" hidden></span></a>' +
       '<button class="me" id="me-btn" type="button"><span class="avatar">' + esc(K.inisial(saya.nama)) + '</span><div><b>' + esc(saya.nama || '') + '</b><small>' + esc(saya.jabatan || K.peranUtama()) + '</small></div></button></header>' +
       '<header class="mtop" id="mtop"></header><main id="view" tabindex="-1"></main></div></div>' +
       '<nav class="bnav" id="bnav" aria-label="Navigasi bawah"></nav>';
@@ -130,6 +166,7 @@
     const lapor = tind.filter(t => t.jenis === 'lapor');
     const telat = lapor.filter(t => K.lewatTempo(t.k)).length;
     K.$('#side-card').innerHTML = lapor.length ? '<div class="side-card"><b>' + ic('schedule', '') + '<span>Laporan ' + (telat ? 'Lewat Tempo' : 'Jatuh Tempo') + '</span></b><p>' + lapor.length + ' laporan realisasi perlu dikirim' + (telat ? ', ' + telat + ' sudah lewat tempo' : '') + '.</p><a class="btn sm" href="#/realisasi">' + ic('send') + '<span class="lbl">Lapor Sekarang</span></a></div>' : '';
+    const bp = K.$('#btn-pasang'); if (bp) bp.hidden = !K.s.pasangPrompt || K.terpasang();
     K.$('#net-ind').innerHTML = !K.s.online ? '<span class="net off">' + ic('cloud_off') + 'Offline</span>' : K.outbox.jumlah ? '<span class="net">' + ic('cloud_upload') + K.outbox.jumlah + ' antre</span>' : '';
     // navigasi bawah HP
     const pelaksana = K.akses().some(a => a.peran === 'PELAKSANA') || K.isSuper();
@@ -176,7 +213,7 @@
       '<div class="field"><label for="m-email">Email</label><input id="m-email" type="email" autocomplete="username" required placeholder="nama@perusahaan.co.id" value="' + esc(K.s.email || '') + '"></div>' +
       '<div class="field"><label for="m-sandi">Kata sandi</label><input id="m-sandi" type="password" autocomplete="current-password" required minlength="8"></div>' +
       '<div class="err" id="m-err" role="alert" style="color:var(--coral-ink);font-weight:600;font-size:13px"></div>' +
-      '<button class="btn block lg" id="m-btn" type="submit">' + ic('login') + 'Masuk</button><p class="small muted c" style="margin:0">Lupa kata sandi? Hubungi Admin untuk reset.</p></form></div></div>';
+      '<button class="btn block lg" id="m-btn" type="submit">' + ic('login') + 'Masuk</button>' + (K.terpasang() ? '' : '<button class="btn ghost block" type="button" data-pasang>' + ic('install_mobile') + 'Pasang aplikasi di HP / laptop</button>') + '<p class="small muted c" style="margin:0">Lupa kata sandi? Hubungi Admin untuk reset.</p></form></div></div>';
     document.title = 'Masuk · Kasbon Anggaran';
     K.$('#f-masuk').addEventListener('submit', async e => {
       e.preventDefault();
@@ -301,7 +338,7 @@
 
     K.pasang({
       judul: 'Dashboard', judulM: saya.nama,
-      html: (blok.length ? '' : dana) + (aktif && !blok.length ? hero.replace('<section class="hero"', '<section class="hero only-d"') : hero) + (aktif && !blok.length ? aksiCepat(aktif) : '') + kpiHtml + '<section class="grid g-main">' + grafik + donat + '</section><section class="grid g-main">' + listTerbaru + listTind + '</section>' + banner,
+      html: K.bannerPasang() + (blok.length ? '' : dana) + (aktif && !blok.length ? hero.replace('<section class="hero"', '<section class="hero only-d"') : hero) + (aktif && !blok.length ? aksiCepat(aktif) : '') + kpiHtml + '<section class="grid g-main">' + grafik + donat + '</section><section class="grid g-main">' + listTerbaru + listTind + '</section>' + banner,
       init: el => {
         K.on(el, 'click', '[data-h]', (e, t) => K.ke(t.getAttribute('data-h')));
         K.on(el, 'change', '#dash-prj', (e, t) => { K.ls.set('dash-prj', t.value); K.tampilkan(); });

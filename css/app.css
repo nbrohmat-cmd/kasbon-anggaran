@@ -535,3 +535,6 @@ a.entry { color: inherit; text-decoration: none; transition: background .15s; } 
 .modal-b > * { min-width: 0; max-width: 100%; }
 .drawer { overflow-x: hidden; }
 .tbl.c-mini th, .tbl.c-mini td { padding: 8px 6px; font-size: 12px; }
+/* banner pasang aplikasi (HP) */
+.banner.pasang-hp { flex-wrap: wrap; }
+.banner.pasang-hp .txt { flex: 1 1 calc(100% - 72px); }

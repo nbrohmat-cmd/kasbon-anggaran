@@ -340,7 +340,7 @@
         '<div class="card"><div class="card-h"><div><h3>' + ic('chat') + ' WhatsApp</h3><p>Nomor untuk notifikasi persetujuan dan pengingat laporan.</p></div></div><form id="f-wa" class="row"><input id="wa" class="inp" inputmode="tel" style="flex:1;min-width:180px" placeholder="08…" value="' + esc(u.noWa || '') + '"><button class="btn soft" type="submit">' + ic('save') + 'Simpan</button></form></div>' +
         '<div class="card"><div class="card-h"><div><h3>' + ic('key') + ' Ganti kata sandi</h3><p>Setelah mengganti kata sandi, PIN tanda tangan perlu diatur ulang.</p></div></div><form id="f-sandi" class="grid g2"><div class="field"><label for="s-lama">Kata sandi lama</label><input id="s-lama" type="password" autocomplete="current-password"></div><div class="field"><label for="s-baru">Kata sandi baru</label><input id="s-baru" type="password" minlength="8" autocomplete="new-password"><span class="hint">Minimal 8 karakter</span></div><button class="btn soft" type="submit" style="grid-column:1/-1;justify-self:start">' + ic('key') + 'Ganti Kata Sandi</button></form></div></div>' +
         '<div class="stack"><div class="card"><div class="card-h"><h3>' + ic('install_mobile') + ' Aplikasi</h3></div><p class="small muted" style="margin:0 0 12px">Versi ' + esc(K.VERSI) + ' · data terakhir disinkron ' + esc(K.s.sinkronTerakhir ? new Date(K.s.sinkronTerakhir).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '-') + '</p><div class="stack" style="gap:8px">' +
-        '<button class="btn soft block" type="button" id="pasang"' + (K.s.pasangPrompt ? '' : ' hidden') + '>' + ic('download') + 'Pasang di layar utama</button>' +
+        (K.terpasang() ? '<div class="note ok">' + ic('check_circle') + '<div>Aplikasi sudah terpasang di perangkat ini.</div></div>' : '<button class="btn soft block" type="button" data-pasang>' + ic('install_mobile') + 'Pasang di layar utama</button>') +
         '<button class="btn ghost block" type="button" id="segar">' + ic('sync') + 'Sinkronkan sekarang</button><button class="btn ghost block" type="button" id="bersih">' + ic('cleaning_services') + 'Bersihkan data tersimpan di perangkat</button></div></div>' +
         '<div class="card"><button class="btn rose block lg" type="button" id="keluar">' + ic('logout') + 'Keluar</button></div></div></div>',
       init: el => {
@@ -369,8 +369,6 @@
             try { const r = await K.api('auth.gantiSandi', { sandiLama: lama, sandiBaru: baru }, { tulis: true }); K.simpanSesi(r.token, K.s.email); perbaruiBoot({ punyaPin: false }); K.toast('Kata sandi diganti. Atur ulang PIN tanda tangan Anda.', 'ok', 6000); K.tampilkan(); } catch (er) { K.galat(er); }
           });
         });
-        const ps = K.$('#pasang', el);
-        ps.addEventListener('click', async () => { const pr = K.s.pasangPrompt; if (!pr) return; pr.prompt(); await pr.userChoice; K.s.pasangPrompt = null; ps.hidden = true; });
         K.$('#segar', el).addEventListener('click', e => K.sibuk(e.currentTarget, async () => { await K.sinkron(true); await K.kirimOutbox(); K.toast('Data terbaru sudah dimuat.', 'ok'); }));
         K.$('#bersih', el).addEventListener('click', async () => {
           if (!(await K.konfirmasi('Bersihkan data perangkat?', 'Cache foto dan data kasbon di perangkat ini dihapus lalu dimuat ulang dari server. Entri offline yang belum terkirim tetap disimpan.', 'Bersihkan'))) return;
