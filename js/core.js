@@ -7,7 +7,7 @@
   'use strict';
   const K = window.K = {};
   const CFG = K.CFG = window.APP_CONFIG || {};
-  K.VERSI = '1.1.1';
+  K.VERSI = '1.1.2';
 
   /* ---------- util ---------- */
   K.esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
